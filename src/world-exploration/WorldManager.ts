@@ -3,20 +3,21 @@ import { InteractionFramework } from './InteractionFramework';
 import { REGION_DEFINITIONS } from './RegionDefinitions';
 import { RegionManager } from './RegionManager';
 import { LocalWorldStorage, WORLD_SCHEMA_VERSION } from './WorldStorage';
-import type {
-  DiscoveryResult,
-  InteractableInstance,
-  InteractionResult,
-  RegionDefinition,
-  RegionId,
-  TransitionResult,
-  Vec3Position,
-  WorldConnectionSnapshot,
-  WorldEvent,
-  WorldSaveData,
-  WorldSnapshot,
-  WorldStorageAdapter,
-  WorldUnlockContext,
+import {
+  isGenericWorldInteractableKind,
+  type DiscoveryResult,
+  type InteractableInstance,
+  type InteractionResult,
+  type RegionDefinition,
+  type RegionId,
+  type TransitionResult,
+  type Vec3Position,
+  type WorldConnectionSnapshot,
+  type WorldEvent,
+  type WorldSaveData,
+  type WorldSnapshot,
+  type WorldStorageAdapter,
+  type WorldUnlockContext,
 } from './WorldTypes';
 
 export interface WorldManagerOptions {
@@ -625,7 +626,33 @@ export class WorldManager {
       };
     }
 
-    return this.interactions.interact(authoritative);
+    const authId = authoritative.id;
+    const authKind = authoritative.kind;
+    const authRegionId = authoritative.regionId;
+    const authLocked = Boolean(authoritative.locked);
+    const authLockReason = authoritative.lockReason;
+    const isGeneric = isGenericWorldInteractableKind(authKind);
+
+    if (isGeneric && authLocked) {
+      return {
+        ok: false,
+        kind: authKind,
+        interactableId: authId,
+        message: authLockReason ?? 'That object is currently locked.',
+        reason: authLockReason ?? `Interactable "${authId}" (${authKind}) is locked.`,
+      };
+    }
+
+    const result = this.interactions.interact(authoritative);
+    if (result.ok && isGeneric && !authLocked && this.interactions.hasHandler(authKind)) {
+      this.emit({
+        type: 'world_interacted',
+        interactableId: authId,
+        kind: authKind,
+        regionId: authRegionId,
+      });
+    }
+    return result;
   }
 
   interactNearest(playerPos?: Vec3Position, lookDirX?: number, lookDirZ?: number): InteractionResult | null {

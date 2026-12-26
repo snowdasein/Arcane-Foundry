@@ -15,16 +15,17 @@ src/
 ├── game/            # GameEngine orchestrating dual-pass WebGL loop, input, combat, enemies, bosses & Forge
 ├── magic/           # Complete data-driven Magic Core (9 elements, registry, validator, runtime, VFX, audio)
 ├── magic-editor/    # Spell Forge pure crafting helpers, metadata catalogs, stats & finalizer
+├── narrative/       # Phase 10 Stage 2 pure NPCs, dialogue engine, quests, isolated narrative storage & NarrativeManager
 ├── networking/      # Type contracts reserved for future deferred multiplayer
 ├── persistence/     # Versioned localStorage persistence & JSON import/export for custom spells
 ├── player/          # Pure kinematics/physics, input math, FP view model & world-space 3D avatar
 ├── progression/     # Phase 9 pure progression, XP/levels, attributes, skills, 9-element mastery, spell evolution & rewards
 ├── spell-fusion/    # Deterministic Phase 5 Spell Fusion Engine (synergies, rules, balance, builder, preview)
 ├── tests/           # Deterministic unit & integration tests run via node:test + tsx (`npm test`)
-├── ui/              # Low-occlusion HUD, BossHud, SpellHud, ProgressionMenu, ExplorationOverlay, EnemyOverlay, CombatFeedbackOverlay, DeathOverlay, CombatTestPanel, MobileControls & SpellForgeModal
+├── ui/              # Low-occlusion HUD, BossHud, SpellHud, ProgressionMenu, ExplorationOverlay, DialogueOverlay, QuestPanel, EnemyOverlay, CombatFeedbackOverlay, DeathOverlay, CombatTestPanel, MobileControls & SpellForgeModal
 ├── utils/           # Pure math, clamping, DPR scaling, terrain height helpers
 ├── vfx/             # Pooled InstancedMesh ambient arcane mote particles
-├── world/           # Procedural CanvasTexture generators, colliders, Sanctum Courtyard, BossArenas, RegionWorldRenderer & training targets
+├── world/           # Procedural CanvasTexture generators, colliders, Sanctum Courtyard, BossArenas, RegionWorldRenderer, NpcRenderer & training targets
 └── world-exploration/ # Phase 10 Stage 1 pure world state, 5 region definitions, RegionManager, ExplorationTracker, InteractionFramework, WorldStorage & WorldManager
 ```
 
@@ -45,6 +46,6 @@ src/
 
 - **Single source of truth for magic**: Both gameplay casting and Spell Forge validate, calculate stats, and persist the exact same `SpellDefinition` schema.
 - **Event-driven progression with cached derived stats**: `ProgressionManager` reacts strictly to validated gameplay events (`RewardRegistry` prevents duplicate payouts across resets/reloads), recomputes derived stats only when dirty, persists separately from custom spells via `ProgressionStorageAdapter` (`arcane_foundry.progression.v1`), and never recalculates stats inside the render loop.
-- **Isolated, extensible world exploration**: `src/world-exploration/` is pure TypeScript with zero React/Three.js dependencies. `WorldManager` manages 5 distinct regions (Sanctum Courtyard explorable hub + 4 foundational environments), unique discovery IDs decoupled from Three.js scene objects, debounced versioned persistence under `arcane_foundry.world.v1` (with `.backup` migration and non-destructive rejection of future schema versions), and a reusable `InteractionFramework` ready for future `npc`, `object`, `mechanism`, `quest_object`, and `puzzle_component` handlers. `RegionWorldRenderer.ts` tracks and disposes all temporary region/interactable geometries and materials on transition.
+- **Isolated, extensible world exploration**: `src/world-exploration/` is pure TypeScript with zero React/Three.js dependencies. `WorldManager` manages 5 distinct regions (Sanctum Courtyard explorable hub + 4 foundational environments), unique discovery IDs decoupled from Three.js scene objects, debounced versioned persistence under `arcane_foundry.world.v1` (with `.backup` migration and non-destructive rejection of future schema versions), and a reusable `InteractionFramework`. Successful, unlocked interactions on generic world-interactable kinds (`object`, `mechanism`, `quest_object`, `puzzle_component`) emit exactly one synchronous `world_interacted` event from `WorldManager.interactWith()` using snapshotted authoritative target fields, which `GameEngine` forwards to `NarrativeManager.handleWorldInteraction()`. Excluded kinds (`region_entrance`, `exploration_point`, `npc`) keep their dedicated paths (`transitionToRegion`, `point_discovered`, `interact_npc`) and never trigger `interact_world`. `RegionWorldRenderer.ts` and `NpcRenderer.ts` track and dispose all owned geometries and materials without touching shared texture bundles.
 - **No unnecessary duplicate loops**: Spell Forge uses a lightweight Canvas 2D schematic preview rather than spinning up a second WebGL context.
 - **Mobile resilience**: Viewport dimensions are tracked via `ResizeObserver` and `resize`/`orientationchange`, frame deltas are clamped to `0.05s`, no `backdrop-filter` is layered over WebGL, and all touch controls track independent `pointerId`s.

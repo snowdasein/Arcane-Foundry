@@ -140,6 +140,17 @@
 - **Tests & validation**: Added `src/tests/phase10_stage2.test.ts` (14 tests). Total suite: `npm test` **158/158 passed** (exit 0), `npm run lint` (`tsc --noEmit` only, no ESLint) **0 errors** (exit 0), `npm run build` (`vite build`) **succeeded** (exit 0).
 - **Limitations**: No `.git` metadata inside the workspace container; live desktop browser and physical Android touchscreen walkthroughs were not executed in this environment.
 
+## Phase 10 / Stage 2.1 — World Interaction Objective Integration & Narrative Regression Hardening (Completed)
+
+- **Root cause**: `NarrativeManager.handleWorldInteraction()` and the `interact_world` objective type existed, but `WorldManager.interactWith()` did not emit a generic world-interaction event and `GameEngine` never forwarded generic world interactions to `NarrativeManager`.
+- **Authoritative event path**: `WorldManager.interactNearest()` / `interactWith(target)` → validates active unlocked region + exact match on `(id, kind, regionId)` against `getActiveInteractables(currentRegionId)` → snapshots authoritative `{ id, kind, regionId, locked, lockReason }` before handler execution → rejects locked generic interactables before calling handlers → runs `InteractionFramework.interact(authoritative)` → if `result.ok === true`, emits exactly one synchronous `world_interacted` `WorldEvent` (`{ type: 'world_interacted', interactableId, kind, regionId }`) → `GameEngine` subscribes to `worldManager.onEvent` and forwards `ev.interactableId` to `NarrativeManager.handleWorldInteraction()`.
+- **Supported generic interactable kinds** (`GENERIC_WORLD_INTERACTABLE_KINDS` in `src/world-exploration/WorldTypes.ts`): `'object'`, `'mechanism'`, `'quest_object'`, `'puzzle_component'`.
+- **Excluded kinds** (never emit `world_interacted` or advance `interact_world`): `'region_entrance'` (transitions), `'exploration_point'` (`point_discovered`), and `'npc'` (`interact_npc`).
+- **Safety invariants verified**: Failed, stale, cross-region, unknown, forged-kind, locked (even with forged `locked: false`), out-of-range, and re-entrant interactions never emit `world_interacted`; handler mutation of `target` fields cannot alter the emitted payload; completed/claimed quests and repeated snapshot reads never advance progress.
+- **Files modified**: `src/world-exploration/WorldTypes.ts`, `src/world-exploration/WorldManager.ts`, `src/game/GameEngine.ts`, `src/tests/phase10_stage2_1.test.ts`, `package.json`, `ROADMAP.md`, `ARCHITECTURE.md`.
+- **Tests & validation**: Added `src/tests/phase10_stage2_1.test.ts` (8 regression tests covering T1–T8 through the public `WorldManager` interaction route). Total suite: `npm test` **166/166 passed** (exit 0), `npm run lint` (`tsc --noEmit` only, no ESLint) **0 errors** (exit 0), `npm run build` (`vite build`) **succeeded** (exit 0).
+- **Limitations**: No `.git` metadata inside the workspace container; live desktop browser and physical Android touchscreen walkthroughs were not executed in this environment.
+
 ## Phase 10 / Stage 3+ — World Content Expansion (Planned)
 
 - Full region detail passes for Ember Foundry, Frostspire Ridge, Sunken Observatory, and Obsidian Citadel (currently foundational environments).

@@ -20,6 +20,27 @@ export type InteractableKind =
   | 'quest_object'
   | 'puzzle_component';
 
+/**
+ * Generic world-interactable kinds eligible to emit `world_interacted` events
+ * for `interact_world` quest objectives.
+ * Excludes `region_entrance` (transitions), `exploration_point` (`point_discovered`),
+ * and `npc` (`interact_npc`).
+ */
+export type GenericWorldInteractableKind =
+  | 'object'
+  | 'mechanism'
+  | 'quest_object'
+  | 'puzzle_component';
+
+export const GENERIC_WORLD_INTERACTABLE_KINDS: ReadonlySet<InteractableKind> =
+  new Set<InteractableKind>(['object', 'mechanism', 'quest_object', 'puzzle_component']);
+
+export function isGenericWorldInteractableKind(
+  kind: InteractableKind,
+): kind is GenericWorldInteractableKind {
+  return GENERIC_WORLD_INTERACTABLE_KINDS.has(kind);
+}
+
 export interface Vec3Position {
   x: number;
   y: number;
@@ -251,6 +272,12 @@ export type WorldEvent =
   | { type: 'region_unlocked'; regionId: RegionId; name: string }
   | { type: 'region_locked_denied'; regionId: RegionId; name: string; reason: string }
   | { type: 'point_discovered'; pointId: string; regionId: RegionId; name: string }
+  | {
+      type: 'world_interacted';
+      interactableId: string;
+      kind: GenericWorldInteractableKind;
+      regionId: RegionId;
+    }
   | { type: 'objective_completed'; objectiveId: string }
   | { type: 'flag_set'; regionId: RegionId; key: string; value: boolean }
   | { type: 'world_reset' }

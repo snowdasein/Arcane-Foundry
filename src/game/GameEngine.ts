@@ -2102,6 +2102,8 @@ export class GameEngine {
       this.unsubWorldEvents = this.worldManager.onEvent((ev) => {
         if (ev.type === 'point_discovered') {
           this.narrative.handleDiscovery(ev.pointId);
+        } else if (ev.type === 'world_interacted') {
+          this.narrative.handleWorldInteraction(ev.interactableId);
         } else if (ev.type === 'region_changed') {
           this.narrative.handleRegionChanged();
         } else if (ev.type === 'region_unlocked') {

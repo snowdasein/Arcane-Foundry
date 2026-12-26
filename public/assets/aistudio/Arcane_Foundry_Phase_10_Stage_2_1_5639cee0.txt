@@ -1,0 +1,157 @@
+ARCANE FOUNDRY — PHASE 10 — STAGE 2.1 WORLD INTERACTION OBJECTIVE
+INTEGRATION & NARRATIVE REGRESSION HARDENING
+
+Continue the existing project in: snowdasein/Arcane-Foundry
+
+BASELINE - Current expected base commit:
+570dd98b16c16e07ce765cb1240dcd2d53762bc2 - Phase 10 Stages 0, 1, 1.1,
+1.2, and 2 are implemented. - Preserve all existing Phase 1–9 systems
+and all Phase 10 work. - This is a narrow corrective extension. Do not
+restart, replace, or rewrite systems. - Do not introduce multiplayer.
+
+PROJECT CONTEXT Arcane Foundry is a browser-based 3D first-person
+magical action game built with React, TypeScript, Vite, and Three.js. It
+must remain playable on desktop browsers and Android browsers. The
+project owner works from Android and cannot reliably run automated
+tests, TypeScript checks, or production builds locally. Do not make
+successful local execution of those commands a prerequisite.
+
+WORKFLOW RULES - Inspect the current implementation before editing. -
+Use static code analysis and trace real event paths. - Add regression
+tests where appropriate. - Do not claim tests, type checks, builds,
+browser sessions, or Android behavior were executed unless actually
+executed with verifiable output. - Clearly distinguish code implemented,
+tests authored, commands executed, and runtime behavior not verified. -
+Do not stop solely because a local execution environment is unavailable.
+
+STAGE OBJECTIVE Complete the existing interact_world quest objective
+integration. NarrativeManager.handleWorldInteraction() and the
+interact_world objective type already exist, but the current
+GameEngine/WorldManager interaction flow does not appear to dispatch
+successful generic world interactions to that method.
+
+1.  TRACE THE AUTHORITATIVE INTERACTION FLOW Inspect:
+
+-   src/world-exploration/InteractionFramework.ts
+-   src/world-exploration/WorldManager.ts
+-   src/world-exploration/WorldTypes.ts
+-   src/game/GameEngine.ts
+-   src/narrative/NarrativeManager.ts
+-   src/narrative/QuestManager.ts
+-   Existing tests and all current interactable kinds/handlers.
+
+Identify the correct authoritative point to emit a successful
+world-interaction event. Do not infer behavior from UI prompts or UI
+callbacks.
+
+2.  IMPLEMENT GENERIC WORLD-INTERACTION EVENT DISPATCH Requirements:
+
+-   A successfully completed interaction with an eligible registered
+    world interactable must emit exactly one authoritative event
+    carrying its stable interactable ID and region ID.
+-   Dispatch only after the handler reports success.
+-   Rejected, stale, unknown, locked, out-of-range, failed, or
+    re-entrant interactions must not advance quest progress.
+-   Do not count npc, region_entrance, or exploration_point interactions
+    as generic interact_world objectives. NPC progress already has its
+    own objective type; discoveries already have their own authoritative
+    event.
+-   Only count supported generic world-interactable kinds that are
+    actually registered and handled by the existing architecture.
+    Inspect the enum and handlers; do not invent arbitrary kinds.
+-   Preserve existing interaction results, transition behavior,
+    discovery behavior, and UI feedback.
+-   Do not emit duplicate events from both WorldManager and GameEngine.
+-   Keep the event synchronous and deterministic with the existing
+    interaction result.
+-   Use the authoritative target returned/resolved by WorldManager, not
+    caller-supplied forged fields.
+-   Ensure a successful interaction is counted once even if UI listeners
+    or snapshots refresh more than once.
+
+3.  CONNECT NARRATIVE QUEST PROGRESS
+
+-   Route the authoritative event into
+    NarrativeManager.handleWorldInteraction(interactableId).
+-   Preserve the existing QuestManager.recordEvent() matching, clamping,
+    active-quest-only behavior, and persistence scheduling.
+-   Ensure only objectives whose type is interact_world and whose target
+    ID exactly matches the interacted object advance.
+-   Do not allow an arbitrary UI-supplied ID to progress a quest.
+-   Do not count failed interactions.
+-   Do not change the existing NPC interaction objective path.
+
+4.  REGRESSION TESTS Add focused tests proving:
+
+-   A successful eligible world interaction advances a matching active
+    quest objective exactly once.
+-   A successful interaction with a different ID does not advance it.
+-   NPC interactions do not advance interact_world.
+-   Exploration-point discovery does not advance interact_world.
+-   Region entrance transitions do not advance interact_world.
+-   Failed handler results do not advance progress.
+-   Stale/cross-region/unknown targets do not advance progress.
+-   Re-entrant interaction rejection does not advance progress.
+-   Locked or unavailable targets do not advance progress.
+-   A completed or claimed quest cannot gain further objective progress.
+-   The existing Stage 2 two-quest chain and reward idempotency remain
+    unchanged.
+
+Tests must exercise the public authoritative interaction route, not call
+handleWorldInteraction() directly as a substitute for testing
+integration.
+
+5.  NARRATIVE REGRESSION REVIEW Statically inspect and preserve:
+
+-   NPC interactions restricted to active region and valid availability.
+-   NPC interaction distance and authoritative WorldManager validation.
+-   Dialogue actions execute only on explicit choice selection.
+-   Failed dialogue actions do not advance to the next node.
+-   Dialogue close restores controls.
+-   Region transitions close active dialogue.
+-   Quest acceptance remains explicit.
+-   Discovery progress remains driven by newly discovered authoritative
+    world events.
+-   Enemy and boss progress remains driven by existing defeat events.
+-   Quest rewards remain routed through
+    ProgressionManager.grantReward().
+-   Reward retries remain safe if narrative persistence fails after the
+    progression reward was already granted.
+-   Future-version narrative saves remain protected from overwrite.
+-   No changes to unrelated world, progression, inventory, or save data.
+
+6.  DOCUMENTATION Update ROADMAP.md and relevant architecture
+    documentation:
+
+-   Explain which interactable kinds can generate interact_world
+    objective events.
+-   Explain the authoritative event path and exclusions.
+-   List the regression tests added.
+-   Do not state tests passed unless they were actually executed and
+    output is available.
+-   Do not remove or rewrite prior stage documentation.
+
+7.  VALIDATION REPORT Provide a concise but precise report:
+
+-   Root cause of the missing integration.
+-   Exact files changed and why.
+-   Event path from interaction to quest progress.
+-   Supported generic interactable kinds and excluded kinds.
+-   Tests authored and their coverage.
+-   Commands actually executed, with real output and exit codes, or
+    explicitly state they were not executed.
+-   Any remaining risks or unverified runtime behavior.
+-   Commit SHA, commit message, and confirmation that it is on main.
+
+SCOPE LIMITS - Only complete Stage 2.1. - Do not add new NPCs, quests,
+dialogue content, puzzles, dungeons, regions, bosses, or combat
+systems. - Do not redesign the existing interaction framework. - Do not
+change reward balance or existing quest rewards. - Do not rewrite Phase
+1–9 or completed Phase 10 stages. - Do not start Stage 3. - Stop after
+Stage 2.1 and wait for approval.
+
+FINAL REQUIREMENT Prioritize correctness of the authoritative event flow
+and regression safety. A future content stage will add more world
+objects and quests that depend on this interaction path, so do not mark
+Stage 2.1 complete if generic world-interaction objectives still depend
+on UI-only or manually invoked callbacks.
