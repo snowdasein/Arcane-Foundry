@@ -1,0 +1,83 @@
+# Roadmap
+
+## Phase 1 — Project Foundation (Completed)
+
+- Modular TypeScript + React + Vite + Three.js architecture.
+- Sanctum Courtyard 3D test environment with procedural PBR textures and natural horizon fog.
+- Composite 3D player mage avatar grounded on the circular dais.
+- Responsive mobile-first Game Shell (loading, error/context-lost recovery, title screen, pause modal).
+- Configurable quality presets (`Performance`, `Balanced`, `High`) and software-WebGL pacing.
+
+## Phase 2 — 3D Player Controller & Mobile Movement (Completed)
+
+- Engine-independent fixed-timestep player physics (`WASD`, sprint, jump, coyote time, jump buffer, air control, arena collisions).
+- Simultaneous multi-touch virtual joystick, camera drag region, and action buttons with independent `pointerId` capture.
+
+## Phase 3 & 3.1 — Data-Driven Magic Core, Aiming & Validation (Completed)
+
+- Nine elements (`ElementSystem`) with distinct palette, sound, and combat scaling metadata.
+- Complete modular Magic Core (`SpellRegistry`, `SpellValidator`, `ManaSystem`, `CooldownSystem`, `SpellCastingController`, `ProjectileSystem`, `SpellRuntime`, `MagicEffects`, `DamageSystem`, `MagicVFX`, `MagicAudio`).
+- Eight initial playable spells and three Sanctum Courtyard training targets.
+- Camera-based aiming correction, mobile gesture hardening, spell-switch/mana-depletion safety, and automated test coverage.
+
+## Phase 4 — First-Person Conversion & Spell Forge (Completed)
+
+- Proper eye-level first-person gameplay camera replacing third-person follow camera (Title screen retains scenic orbit).
+- Depth-cleared first-person view model (hands, forearms, curved arcane staff, dynamic elemental crystal & casting VFX) while hiding the full-body avatar during play.
+- Desktop Pointer Lock with drag-look fallback, mobile multi-touch look, subtle head bob/landing dip/recoil, and center crosshair.
+- Full visual **Spell Forge** editor sharing `SpellDefinition` & `SpellValidator`: 9 elements, casting types, delivery methods, compatible behaviors, multi-effect stacking (10 types), calculated stats, live Canvas 2D preview, Arena Test mode (`forge_preview_active`), versioned `localStorage` persistence, and JSON import/export.
+- Dynamic `SpellHud` displaying and executing saved custom spells alongside initial spells.
+
+## Phase 5 — Advanced Spell Fusion System (Completed)
+
+- Deterministic, data-driven `src/spell-fusion/` engine (`SpellFusionEngine`, `FusionRegistry`, `FusionRules`, `FusionValidator`, `ElementalSynergySystem`, `FusionBalanceCalculator`, `FusionResultBuilder`, `FusionPreview`).
+- Order-sensitive elemental interaction matrix across all 9 elements (`Steam Tempest` vs `Scalding Surge`, `Thermal Shock`, `Firestorm`, `Conductive Storm`, `Glacial Surge`, `Molten Eruption`, `Sandstorm Vortex`, `Plasma Surge`, `Blizzard Gale`, `Superconduct`, `Twilight Equilibrium`, `Arcane` harmonic amplification).
+- Component & delivery fusion (`Projectile+Beam` secondary impact beam, `Projectile+AoE` lingering zone, `Self+AoE` radiating wave, behavior pruning, effect deduplication/cap) with centralized balancing limits and delta reports.
+- Real runtime execution inside existing `MagicCore` and dual-element rendering in `MagicVFX` (composite damage scaling, periodic secondary elemental zones, detached chain lightning arcs and impact beams).
+- Integrated **Fusion** mode inside `SpellForgeModal` with live Canvas 2D preview, source config inspection, compatibility/balance tables, editable identity, Arena Test, and independent versioned `localStorage`/JSON persistence.
+
+## Phase 6 — Combat System, Player Survival & Damage Architecture (Completed)
+
+- Modular engine-independent `src/combat/` subsystem (`DamageTypes`, `DamageCalculator`, `CombatEvents`, `PlayerDefenseSystem`, `ShieldSystem`, `PlayerHealthSystem`, `DeathSystem`, `RespawnSystem`, `PlayerDamageSystem`) preserving Phase 1 contracts.
+- Physical + 9 elemental damage classification across `direct`, `area`, `dot`, and `secondary_fusion` categories with clamped armor curve, elemental resistance/vulnerability bounds (`-75%` to `+75%`), percentage DR cap (`<= 75%`), and temporary immunity support.
+- Deterministic multi-shield absorption ordering (priority -> shortest remaining duration -> FIFO), capacity clamping, optional regen, and strict expiration cleanup integrated with `MagicCore` (`Healing Pulse` & custom shields share one health/shield pool).
+- Subtle capped damage/directional/shield-break/heal/death feedback (DOM-ref overlays, Web Audio cues, and camera hit flinch) plus responsive `DeathOverlay` and collapsible `CombatTestPanel`.
+- Status effect player integration (`slow`, `freeze`, `stun` movement/jump gating and centralized `burn`/`dot` ticks that halt immediately on death).
+- Automated `src/tests/phase6.test.ts` suite and standard `npm test` script.
+
+## Phase 7 — Enemy AI, Behavior Architecture & Combat Encounters (Completed)
+
+- Modular pure-simulation `src/enemies/` subsystem (`EnemyTypes`, `EnemyConfig`, `EnemyHealthSystem`, `EnemyDefenseSystem`, `EnemyDamageSystem`, `EnemyStateMachine`, `EnemyPerceptionSystem`, `EnemyTargetingSystem`, `EnemyMovementSystem`, `EnemyAttackSystem`, `EnemyAbilitySystem`, `EnemyLootSystem`, `EnemyEntity`, `EnemyFactory`, `EnemyRegistry`, `EnemySpawnSystem`) reusing Phase 6 `calculateCombatDamage` and `ShieldSystem`.
+- Three distinct articulated procedural 3D archetypes in `EnemyVisuals.ts` (`Arcane Stalker`, `Elemental Arcanist`, `Void Warden`) with contact shadows, attack preparation/telegraph/active/recovery choreography, status/CC visual states, Void Warden translucent shield shell, pooled projectile meshes, and ground area telegraph rings.
+- Interval-throttled allocation-free perception (range, FOV cone, wall LOS across `ARENA_COLLIDERS`, memory decay), 13-state deterministic FSM, steering/obstacle-sliding navigation, 5-phase attacks, elemental resistances/vulnerabilities across all 9 elements, single-entry defeat/reward tracking, quality-tier spawn limits (`low: 4, medium: 6, high: 8`), and corpse cleanup.
+- Stage 0 hardening: living-player normal `respawnPlayer()` guard (`{ force: true }` for explicit resets), `NaN`/`Infinity` config sanitization across health/shield/respawn systems, and `MagicCore` `TargetDamageAdapter` routing initial and Phase 5 fused spells directly to live enemies.
+- Tabbed `Player | Enemies` **Combat Test Arena** drawer for spawning archetypes, starting/resetting `Sanctum Skirmish`, and inspecting live enemy state, attack phase, HP, shield, distance, LOS, and statuses, paired with pooled DOM-ref-driven `EnemyOverlay` world health bars.
+- Automated `src/tests/phase7.test.ts` test suite integrated into `npm test`.
+
+## Phase 8 — Boss System, Multi-Phase AI & Epic Encounters (Completed)
+
+- Modular pure-simulation `src/bosses/` subsystem (`BossTypes`, `BossConfig`, `BossHealthSystem`, `BossDefenseSystem`, `BossStateMachine`, `BossPhaseController`, `BossTransitionSystem`, `BossTargetingSystem`, `BossPerceptionSystem`, `BossTelegraphSystem`, `BossAttackSystem`, `BossAbilitySystem`, `BossRewardSystem`, `BossEntity`, `BossFactory`, `BossRegistry`, `BossEncounterManager`) reusing Phase 6 combat math and Phase 7 targeting/LOS helpers.
+- Three distinct multi-phase bosses with unique articulated procedural 3D rigs in `BossVisuals.ts` and dedicated 14.5m circular arenas in `BossArenas.ts`:
+  - **The Ember Tyrant** (`Ember Crucible`, 760 HP): Fire-resistant aggressive melee/volley/magma boss with `Quench Armor` (Water/Ice counterplay stagger & vulnerability window), P2 `Cinder Tempest`, and P3 `Inferno Enrage`.
+  - **The Abyssal Archon** (`Astral Observatory`, 690 HP): Darkness/Arcane-resistant ranged caster with homing orbs, `Abyssal Ray` beam, `Elemental Rift` zones, rotating `Astral Barrier` shield shell in P2+, and P3 `Eclipse Singularity`.
+  - **The Void Colossus** (`Void Bastion`, 860 HP): Heavily armored titan with Bastion Ward shield, `Seismic Ring` / `Cataclysm Slam`, and articulated chest armor doors exposing the pulsing core after heavy slams or shield breaks.
+- Full 5-phase telegraphed attacks (`preparation -> telegraph -> active -> recovery -> cooldown`), pooled boss projectiles (36) and ground zones/hazards/shockwaves/beams (16), jump-over shockwave counterplay, temporary phase-transition invulnerability, and single-entry defeat/reward events.
+- Dedicated top-center `BossHud.tsx` showing name, title, HP bar/percent, phase pips (`P1`–`P3`), shield overlay, enrage/transition/stagger/core-open badges, and counterplay meter without obstructing aiming.
+- Extended `CombatTestPanel.tsx` with a **Bosses** tab (`Player | Foes | Bosses`) for launching any boss arena, resetting encounters, returning to Sanctum Courtyard, and inspecting live boss state.
+- Automated `src/tests/phase8.test.ts` suite integrated into `npm test` (75/75 passing).
+
+## Phase 9 — Progression, Rewards, Elemental Mastery & Spell Evolution (Completed)
+
+- Pure-simulation `src/progression/` subsystem (`ProgressionTypes`, `ProgressionConfig`, `ProgressionEvents`, `ExperienceSystem`, `LevelSystem`, `AttributeSystem`, `AttributeCalculator`, `ElementalMasterySystem`, `SpellMasterySystem`, `SkillTreeSystem`, `UnlockSystem`, `RewardRegistry`, `RewardProcessor`, `PlayerProgression`, `ProgressionStorage`, `ProgressionManager`) with zero React or Three.js dependencies.
+- Non-skipping sequential XP/level-up curve, 5 capped core attributes (`Vitality`, `Arcane Power`, `Focus`, `Resilience`, `Agility`) with diminishing-return derived stats and exact respec refunds, and a 15-node branching skill tree across 5 disciplines with explicit trade-offs.
+- Independent mastery progression across all 9 elements driven strictly by meaningful combat actions (empty-space casts earn 0 XP) plus non-destructive archetype **Spell Evolution** (`precision`, `sustained`, `defensive`, `tactical`) generating new validated `SpellDefinition`s (`${id}_evo_${tier}`) without overwriting original, custom, or fused spells.
+- Duplicate-safe `RewardRegistry` and `RewardProcessor` consuming Phase 7 enemy/encounter events and Phase 8 boss defeat events with persistent first-defeat boss bonuses and clear-ID deduplication across reloads.
+- Passive milestone & Unlock Token catalog (`Tidal Ward`, `Cinder Nova`, `Astral Lance`, `Void Rift`, `Pyroclasm Catalyst`, `Bastion Echo`, `Prism Focus Core`, `Tempest Vane`), isolated versioned `localStorage` persistence (`arcane_foundry.progression.v1`, v0 -> v1 migration, corruption recovery) behind a `ProgressionStorageAdapter` seam, and JSON export/import.
+- Responsive 6-tab `ProgressionMenu.tsx` (`Overview`, `Attributes`, `Skill Tree`, `Elements`, `Spells`, `Unlocks`) accessible via `K` on desktop or the **Lv** HUD button on mobile, plus dirty-flag derived-stat caching and allocation cleanup inside `BossEncounterManager.update()`.
+- Automated `src/tests/phase9.test.ts` suite integrated into `npm test` (84/84 passing).
+
+## Phase 10 — Campaign Encounters & Content Expansion (Planned)
+
+- Encounter chain selection, arena victory summary screen, and repeatable mastery challenges.
+- Additional spell customization presets and unlockable arena modifiers.
+- Multiplayer and cloud account synchronization remain explicitly deferred until the single-player game loop is complete.

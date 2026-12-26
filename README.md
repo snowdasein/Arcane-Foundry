@@ -1,11 +1,43 @@
-<div align="center">
+# Arcane Foundry
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+Real-time 3D fantasy action game centered on a customizable, player-created magic system. Built for modern web browsers with Android touchscreen devices as the primary target.
 
-  <h1>Built with AI Studio</h2>
+## Current State (Phases 1–9 Complete)
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+- **Phase 1 — Foundation**: React 19 + TypeScript + Vite + Three.js engine isolated outside React reconciliation, Sanctum Courtyard procedural 3D environment, WebGL capability probing & context-lost recovery, quality presets (`Performance`, `Balanced`, `High`), Web Audio synthesizer, and pooled `InstancedMesh` ambient motes.
+- **Phase 2 — Player Controller & Mobile Movement**: Fixed-timestep camera-relative locomotion (WASD, analog virtual joystick, sprint, jump, coyote time, jump buffering, collision resolution) and simultaneous multi-touch pointer-capture controls.
+- **Phase 3 & 3.1 — Data-Driven Magic Core**: Nine elements (`ElementSystem`), validated `SpellDefinition` schema, dynamic `SpellRegistry`, `ManaSystem`, `CooldownSystem`, `SpellCastingController`, pooled `ProjectileSystem`, `SpellRuntime` beams/areas, `MagicEffects`, `DamageSystem`, `MagicVFX`, `MagicAudio`, 8 initial spells, and 3 Sanctum Courtyard training targets.
+- **Phase 4 — First-Person Conversion & Spell Forge**: Eye-level first-person gameplay camera (`rotation.order = 'YXZ'`), depth-cleared first-person view model (hands & curved arcane staff), desktop Pointer Lock + drag fallback, mobile multi-touch look, and full visual Spell Forge editor with `localStorage` persistence and JSON import/export.
+- **Phase 5 — Advanced Spell Fusion System**: Deterministic, order-sensitive 9-element fusion engine (`src/spell-fusion/`) producing real `SpellDefinition`s executed inside `MagicCore` with composite damage, secondary triggers, and dual-element VFX.
+- **Phase 6 — Combat System, Player Survival & Damage Architecture**: Modular `src/combat/` subsystem with armor, elemental resistance/vulnerability curves, deterministic multi-shield absorption, status effects (`burn`, `slow`, `freeze`, `stun`), death/respawn guards, damage feedback overlays, and `CombatTestPanel`.
+- **Phase 7 — Enemy AI, Behavior Architecture & Combat Encounters**: Pure-simulation `src/enemies/` engine with 3 articulated 3D enemy archetypes (`Arcane Stalker`, `Elemental Arcanist`, `Void Warden`), LOS perception, 13-state FSM, pooled projectiles/telegraphs, and world health bars.
+- **Phase 8 — Boss System, Multi-Phase AI & Epic Encounters**: Modular `src/bosses/` engine with 3 distinct multi-phase bosses (**The Ember Tyrant**, **The Abyssal Archon**, **The Void Colossus**), dedicated themed 14.5m arenas (`Ember Crucible`, `Astral Observatory`, `Void Bastion`), 5-phase telegraphed attacks (melee, volley, homing orbs, aimed beam, area danger zones/hazards, jumpable expanding shockwaves), signature counterplay mechanics (`Quench Armor`, `Astral Barrier`, `Void Core Exposure`), top-center `BossHud`, and single-entry reward events.
+- **Phase 9 — Progression, Rewards, Elemental Mastery & Spell Evolution**: Pure-simulation `src/progression/` engine with XP/levels, 5 capped attributes with respec, 15-node branching skill tree across 5 disciplines, independent 9-element mastery from meaningful combat actions, non-destructive archetype Spell Evolution (creating new `SpellDefinition`s without overwriting base spells), duplicate-safe `RewardRegistry` consuming enemy/encounter/boss defeat events, passive & token unlocks, versioned `localStorage` persistence (`arcane_foundry.progression.v1`) with JSON export/import, and the responsive 6-tab `ProgressionMenu`.
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+## Quick Start
 
-</div>
+```bash
+npm install
+npm run dev
+```
+
+Open `http://localhost:3000` in your browser. Append `?autostart=1` to skip directly past the title screen during testing.
+
+## Controls
+
+- **Desktop**: `WASD` / Arrows move · Click canvas for Pointer Lock mouse look (or click-drag) · Left-click / `E` / `F` cast · `1`–`9` select spell · `B` toggle Spell Forge · `K` toggle Progression · `Shift` sprint · `Space` jump · `Esc` close Forge / Progression / pause · `M` mute · `R` reset position & view.
+- **Mobile Touch**: Left analog joystick move · Drag open playfield to look · Tap/hold **Cast** · **Run** · **Jump** · Scroll spell bar · **Forge** button to craft custom spells · **Lv** button to open Progression.
+
+## Scripts
+
+- `npm run dev` — Start the Vite development server on port `3000` (`0.0.0.0`).
+- `npm run build` — Build production static assets into `dist/`.
+- `npm run lint` — Type-check with TypeScript (`tsc --noEmit`).
+- `npm test` — Run all unit and integration tests (`foundation`, `movement`, `magic`, `phase4`, `phase5`, `phase6`, `phase7`, `phase8`, `phase9`).
+
+## Documentation
+
+- [ARCHITECTURE.md](./ARCHITECTURE.md) — Module boundaries and rendering lifecycle.
+- [ROADMAP.md](./ROADMAP.md) — Completed phases (1–9) and upcoming single-player content roadmap.
+- [DEVELOPMENT.md](./DEVELOPMENT.md) — Browser-based and Android-first workflow.
+- [PERFORMANCE.md](./PERFORMANCE.md) — Mobile GPU, DPR, shadow, and software-WebGL budgets.

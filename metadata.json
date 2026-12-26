@@ -1,0 +1,6 @@
+{
+  "name": "Arcane Foundry",
+  "description": "Phase 1 foundation of a real-time 3D fantasy magic action game built with TypeScript, React, Vite, and Three.js for mobile-first web browsers.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
