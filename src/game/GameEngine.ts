@@ -1251,6 +1251,7 @@ export class GameEngine {
       this.regionInteractables.dispose();
       this.regionInteractables = null;
     }
+    this.worldManager.clearNearbyInteractable();
 
     // Swap arena world geometry & dispose previous boss arena cleanly
     if (this.bossArenaWorld) {
@@ -2535,6 +2536,10 @@ export class GameEngine {
     this.regionInteractables = null;
     this.regionWorld?.dispose();
     this.regionWorld = null;
+    this.worldManager.clearNearbyInteractable();
+    this.worldToast = null;
+    this.worldToastTimer = 0;
+    this.worldTransitionTimer = 0;
     this.enemyVisuals?.dispose();
     this.enemyVisuals = null;
     this.magicVfx?.dispose();

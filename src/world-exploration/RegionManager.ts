@@ -25,6 +25,18 @@ export class RegionManager {
     }
   }
 
+  private static isFiniteVec3(pos: { x: number; y: number; z: number } | undefined): boolean {
+    return (
+      Boolean(pos) &&
+      typeof pos!.x === 'number' &&
+      typeof pos!.y === 'number' &&
+      typeof pos!.z === 'number' &&
+      Number.isFinite(pos!.x) &&
+      Number.isFinite(pos!.y) &&
+      Number.isFinite(pos!.z)
+    );
+  }
+
   register(def: RegionDefinition): RegisterRegionResult {
     const id = typeof def.id === 'string' ? def.id.trim() : '';
     if (!id) {
@@ -36,11 +48,65 @@ export class RegionManager {
     if (!def.displayName || !def.displayName.trim()) {
       return { ok: false, reason: `Region "${id}" requires a displayName.` };
     }
+    if (typeof def.arenaRadius !== 'number' || !Number.isFinite(def.arenaRadius) || def.arenaRadius <= 0) {
+      return { ok: false, reason: `Region "${id}" requires a positive finite arenaRadius.` };
+    }
+    if (!RegionManager.isFiniteVec3(def.defaultSpawn)) {
+      return { ok: false, reason: `Region "${id}" requires a finite defaultSpawn.` };
+    }
+
+    const seenConnIds = new Set<string>();
+    for (let i = 0; i < def.connections.length; i++) {
+      const conn = def.connections[i];
+      const connId = typeof conn.id === 'string' ? conn.id.trim() : '';
+      if (!connId || seenConnIds.has(connId)) {
+        return { ok: false, reason: `Region "${id}" has an invalid or duplicate connection ID "${conn.id}".` };
+      }
+      seenConnIds.add(connId);
+      if (
+        !RegionManager.isFiniteVec3(conn.entrancePosition) ||
+        !RegionManager.isFiniteVec3(conn.destinationSpawn) ||
+        typeof conn.destinationYaw !== 'number' ||
+        !Number.isFinite(conn.destinationYaw)
+      ) {
+        return { ok: false, reason: `Connection "${connId}" in region "${id}" has non-finite coordinates.` };
+      }
+    }
+
+    const seenPointIds = new Set<string>();
+    for (let i = 0; i < def.explorationPoints.length; i++) {
+      const pt = def.explorationPoints[i];
+      const ptId = typeof pt.id === 'string' ? pt.id.trim() : '';
+      if (!ptId || seenPointIds.has(ptId)) {
+        return { ok: false, reason: `Region "${id}" has an invalid or duplicate exploration point ID "${pt.id}".` };
+      }
+      if (pt.regionId !== id) {
+        return {
+          ok: false,
+          reason: `Exploration point "${ptId}" regionId "${pt.regionId}" does not match owning region "${id}".`,
+        };
+      }
+      if (!RegionManager.isFiniteVec3(pt.position)) {
+        return { ok: false, reason: `Exploration point "${ptId}" in region "${id}" has non-finite position.` };
+      }
+      seenPointIds.add(ptId);
+    }
+
     this.regions.set(id, def);
     if (def.unlockedByDefault) {
       this.unlockedIds.add(id);
     }
     return { ok: true };
+  }
+
+  getAllExplorationPointIds(): Set<string> {
+    const ids = new Set<string>();
+    for (const def of this.regions.values()) {
+      for (let i = 0; i < def.explorationPoints.length; i++) {
+        ids.add(def.explorationPoints[i].id);
+      }
+    }
+    return ids;
   }
 
   has(regionId: RegionId): boolean {

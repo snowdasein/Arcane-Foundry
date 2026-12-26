@@ -57,6 +57,7 @@ export class WorldManager {
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingPersist = false;
   private saveBlockedByFutureVersion = false;
+  private lastSavedSignature: string | null = null;
 
   constructor(options: WorldManagerOptions = {}) {
     const initialRegions = options.regions ?? REGION_DEFINITIONS;
@@ -137,7 +138,10 @@ export class WorldManager {
           message: loaded.errors[0] ?? 'Newer world save detected; original save preserved.',
         });
       } else if (loaded.ok && loaded.data) {
-        this.hydrateFromSave(loaded.data);
+        const sanitizedCount = this.hydrateFromSave(loaded.data);
+        if (!loaded.migrated && sanitizedCount === 0 && loaded.warnings.length === 0) {
+          this.lastSavedSignature = this.computeSaveSignature(this.toSaveData());
+        }
       } else if (!loaded.ok && loaded.errors.length > 0) {
         this.emit({
           type: 'storage_warning',
@@ -265,8 +269,15 @@ export class WorldManager {
       ? fromDef?.connections.find((c) => c.id === connectionId)
       : fromDef?.connections.find((c) => c.targetRegionId === targetRegionId);
 
-    const spawn = matchingConn ? { ...matchingConn.destinationSpawn } : { ...targetDef.defaultSpawn };
-    const yaw = matchingConn ? matchingConn.destinationYaw : targetDef.defaultYaw;
+    const rawSpawn = matchingConn ? matchingConn.destinationSpawn : targetDef.defaultSpawn;
+    const spawnValid =
+      Number.isFinite(rawSpawn.x) &&
+      Number.isFinite(rawSpawn.y) &&
+      Number.isFinite(rawSpawn.z) &&
+      Math.hypot(rawSpawn.x, rawSpawn.z) <= targetDef.arenaRadius;
+    const spawn = spawnValid ? { ...rawSpawn } : { ...targetDef.defaultSpawn };
+    const rawYaw = matchingConn ? matchingConn.destinationYaw : targetDef.defaultYaw;
+    const yaw = Number.isFinite(rawYaw) ? rawYaw : targetDef.defaultYaw;
 
     if (fromRegionId === targetRegionId) {
       return {
@@ -302,20 +313,52 @@ export class WorldManager {
   }
 
   discoverPoint(pointId: string): DiscoveryResult {
-    const found = this.findExplorationPoint(pointId);
-    if (!found) {
+    const cleanId = typeof pointId === 'string' ? pointId.trim() : '';
+    if (!cleanId) {
       return {
         ok: false,
-        pointId,
+        pointId: typeof pointId === 'string' ? pointId : '',
         regionId: this.currentRegionId,
-        name: pointId,
+        name: typeof pointId === 'string' ? pointId : '',
         newlyDiscovered: false,
         newlyUnlockedRegions: [],
-        reason: `Exploration point "${pointId}" is not registered.`,
+        reason: 'Exploration point ID must be a non-empty string.',
       };
     }
 
-    const newlyDiscovered = this.exploration.discoverPoint(pointId);
+    if (!this.regions.isUnlocked(this.currentRegionId)) {
+      return {
+        ok: false,
+        pointId: cleanId,
+        regionId: this.currentRegionId,
+        name: cleanId,
+        newlyDiscovered: false,
+        newlyUnlockedRegions: [],
+        reason: `Active region "${this.currentRegionId}" is locked.`,
+      };
+    }
+
+    const currentRegion = this.getCurrentRegion();
+    const found = currentRegion.explorationPoints.find((pt) => pt.id === cleanId);
+    if (!found) {
+      const elsewhere = this.findExplorationPoint(cleanId);
+      const reason = elsewhere
+        ? this.regions.isUnlocked(elsewhere.regionId)
+          ? `Exploration point "${cleanId}" belongs to region "${elsewhere.regionId}", not active region "${this.currentRegionId}".`
+          : `Exploration point "${cleanId}" belongs to locked region "${elsewhere.regionId}".`
+        : `Exploration point "${cleanId}" is not registered in active region "${this.currentRegionId}".`;
+      return {
+        ok: false,
+        pointId: cleanId,
+        regionId: this.currentRegionId,
+        name: elsewhere?.name ?? cleanId,
+        newlyDiscovered: false,
+        newlyUnlockedRegions: [],
+        reason,
+      };
+    }
+
+    const newlyDiscovered = this.exploration.discoverPoint(cleanId);
     let newlyUnlockedRegions: RegionId[] = [];
     if (newlyDiscovered) {
       newlyUnlockedRegions = this.reevaluateUnlocks();
@@ -358,10 +401,14 @@ export class WorldManager {
     return added;
   }
 
-  setRegionFlag(regionId: RegionId, key: string, value: boolean): void {
-    this.exploration.setFlag(regionId, key, value);
-    this.schedulePersist();
-    this.emit({ type: 'flag_set', regionId, key, value });
+  setRegionFlag(regionId: RegionId, key: string, value: boolean): boolean {
+    if (!this.regions.has(regionId)) return false;
+    const changed = this.exploration.setFlag(regionId, key, value);
+    if (changed) {
+      this.schedulePersist();
+      this.emit({ type: 'flag_set', regionId, key, value });
+    }
+    return changed;
   }
 
   getActiveInteractables(regionId: RegionId = this.currentRegionId): InteractableInstance[] {
@@ -436,13 +483,48 @@ export class WorldManager {
     return this.nearbyInteractable;
   }
 
+  clearNearbyInteractable(): void {
+    this.nearbyInteractable = null;
+  }
+
   interactNearest(playerPos?: Vec3Position, lookDirX?: number, lookDirZ?: number): InteractionResult | null {
     if (playerPos) {
       this.updateNearbyInteractable(playerPos, lookDirX, lookDirZ);
     }
     const target = this.nearbyInteractable;
     if (!target) return null;
+    if (target.regionId !== this.currentRegionId) {
+      this.nearbyInteractable = null;
+      return {
+        ok: false,
+        kind: target.kind,
+        interactableId: target.id,
+        message: 'That target is no longer in the active region.',
+        reason: `Stale interactable from region "${target.regionId}" rejected in "${this.currentRegionId}".`,
+      };
+    }
     return this.interactions.interact(target);
+  }
+
+  private computeSaveSignature(save: WorldSaveData): string {
+    const sortedFlags: Record<string, Record<string, boolean>> = {};
+    for (const regionId of Object.keys(save.regionFlags).sort()) {
+      const src = save.regionFlags[regionId];
+      const inner: Record<string, boolean> = {};
+      for (const k of Object.keys(src).sort()) {
+        inner[k] = src[k];
+      }
+      sortedFlags[regionId] = inner;
+    }
+    return JSON.stringify({
+      schemaVersion: save.schemaVersion,
+      currentRegionId: save.currentRegionId,
+      unlockedRegionIds: [...save.unlockedRegionIds].sort(),
+      visitedRegionIds: [...save.visitedRegionIds].sort(),
+      discoveredPointIds: [...save.discoveredPointIds].sort(),
+      completedObjectiveIds: [...save.completedObjectiveIds].sort(),
+      regionFlags: sortedFlags,
+    });
   }
 
   toSaveData(): WorldSaveData {
@@ -458,12 +540,42 @@ export class WorldManager {
     };
   }
 
-  hydrateFromSave(save: WorldSaveData): void {
+  hydrateFromSave(save: WorldSaveData): number {
+    let droppedCount = 0;
+    const validPointIds = this.regions.getAllExplorationPointIds();
+    const filteredDiscoveries: string[] = [];
+    const seenDiscoveries = new Set<string>();
+    for (let i = 0; i < save.discoveredPointIds.length; i++) {
+      const raw = save.discoveredPointIds[i];
+      const clean = typeof raw === 'string' ? raw.trim() : '';
+      if (!clean || seenDiscoveries.has(clean)) {
+        droppedCount += 1;
+        continue;
+      }
+      if (!validPointIds.has(clean)) {
+        droppedCount += 1;
+        continue;
+      }
+      seenDiscoveries.add(clean);
+      filteredDiscoveries.push(clean);
+    }
+
+    const filteredFlags: WorldSaveData['regionFlags'] = {};
+    if (save.regionFlags && typeof save.regionFlags === 'object') {
+      for (const [regionId, entry] of Object.entries(save.regionFlags)) {
+        if (!this.regions.has(regionId)) {
+          droppedCount += 1;
+          continue;
+        }
+        filteredFlags[regionId] = entry;
+      }
+    }
+
     this.regions.hydrateState(save.unlockedRegionIds, save.visitedRegionIds);
     this.exploration.hydrate(
-      save.discoveredPointIds,
+      filteredDiscoveries,
       save.completedObjectiveIds,
-      save.regionFlags,
+      filteredFlags,
     );
     // Only land in saved region if it is registered and unlocked
     if (this.regions.has(save.currentRegionId) && this.regions.isUnlocked(save.currentRegionId)) {
@@ -472,7 +584,20 @@ export class WorldManager {
       this.currentRegionId = this.defaultRegionId;
     }
     this.regions.markVisited(this.currentRegionId);
+    this.lastUnlockContext = {
+      ...this.lastUnlockContext,
+      discoveredPointIds: this.exploration.getDiscoveredSet(),
+      visitedRegionIds: new Set(this.regions.getVisitedIds()),
+    };
     this.nearbyInteractable = null;
+
+    if (droppedCount > 0) {
+      this.emit({
+        type: 'storage_warning',
+        message: `Sanitized ${droppedCount} invalid or duplicate world exploration entry(s) on load.`,
+      });
+    }
+    return droppedCount;
   }
 
   private schedulePersist(): void {
@@ -495,9 +620,22 @@ export class WorldManager {
       clearTimeout(this.saveTimer);
       this.saveTimer = null;
     }
-    const ok = this.storage.save(this.toSaveData());
-    if (ok) {
+    const payload = this.toSaveData();
+    const signature = this.computeSaveSignature(payload);
+    if (this.lastSavedSignature === signature) {
       this.pendingPersist = false;
+      return true;
+    }
+    const ok = this.storage.save(payload);
+    if (ok) {
+      this.lastSavedSignature = signature;
+      this.pendingPersist = false;
+    } else {
+      this.pendingPersist = true;
+      this.emit({
+        type: 'storage_warning',
+        message: 'Failed to save world exploration state; changes remain pending.',
+      });
     }
     return ok;
   }
@@ -511,7 +649,13 @@ export class WorldManager {
     this.currentRegionId = this.defaultRegionId;
     this.regions.reset(this.defaultRegionId);
     this.exploration.reset();
+    this.lastUnlockContext = {
+      ...this.lastUnlockContext,
+      discoveredPointIds: this.exploration.getDiscoveredSet(),
+      visitedRegionIds: new Set(this.regions.getVisitedIds()),
+    };
     this.nearbyInteractable = null;
+    this.lastSavedSignature = null;
     if (!this.saveBlockedByFutureVersion) {
       this.storage.clear();
       this.saveNow();

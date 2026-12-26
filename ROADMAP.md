@@ -98,7 +98,16 @@
 - Reusable proximity interaction framework (`KeyG` on desktop + tappable `>= 44px` prompt button on touchscreens) implementing `region_entrance` and `exploration_point` while exposing extension slots for future `npc`, `object`, `mechanism`, `quest_object`, and `puzzle_component` handlers.
 - Isolated versioned persistence (`arcane_foundry.world.v1`, `.backup` before migration, non-destructive future-schema rejection, zero changes to `arcane_foundry.progression.v1` or custom spell saves).
 - Minimal non-obstructive `ExplorationOverlay.tsx` (current region indicator, proximity interact prompt, brief transition fade & toast, collapsible **World** regions drawer toggled with `N` or HUD button).
-- Automated `src/tests/phase10_stage1.test.ts` covering all 14 required world exploration tests (117/117 total passing).
+- Automated `src/tests/phase10_stage1.test.ts` covering all 14 required world exploration tests (117/117 total passing at Stage 1 baseline).
+
+## Phase 10 / Stage 1.1 — World Exploration Audit & Hardening (Completed)
+
+- Enforced strict active-region ownership checks in `WorldManager.discoverPoint()` so cross-region, locked-region, empty, and unknown point IDs are rejected without mutating state, emitting events, or scheduling saves.
+- Hardened `RegionManager.register()` and `WorldManager.transitionToRegion()` with finite coordinate, positive `arenaRadius`, spawn-bound, unique ID, and exploration-point ownership validation.
+- Hardened `WorldStorage` and `WorldManager.hydrateFromSave()` with optional registered region/point ID validation, duplicate stripping, backup-write failure warnings, canonical save-signature deduplication (no redundant writes), and `pendingPersist` retention on failed writes.
+- Added re-entrancy locking and non-finite input guards to `InteractionFramework`, stale cross-region target checks in `WorldManager.interactNearest()`, and stale interactable/toast clearing on boss arena entry and scene teardown in `GameEngine`.
+- Updated `RegionWorldRenderer` disposal to call `accentLight.dispose?.()` and release animation reference arrays while preserving shared `ProceduralTextureBundle` ownership.
+- Added `src/tests/phase10_stage1_1.test.ts` (13 regression tests; 130/130 total passing). `npm run lint` runs TypeScript validation (`tsc --noEmit`) only.
 
 ## Phase 10 / Stage 2+ — World Content Expansion (Planned)
 

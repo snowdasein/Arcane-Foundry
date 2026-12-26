@@ -467,7 +467,11 @@ export function createRegionWorld(
     group,
     update,
     getResourceStats: () => tracker.getStats(),
-    dispose: () => tracker.dispose(group),
+    dispose: () => {
+      accentLight.dispose?.();
+      animRotators.length = 0;
+      tracker.dispose(group);
+    },
   };
 }
 
@@ -648,6 +652,9 @@ export function createRegionInteractables(
     group,
     update,
     getResourceStats: () => tracker.getStats(),
-    dispose: () => tracker.dispose(group),
+    dispose: () => {
+      animatedItems.length = 0;
+      tracker.dispose(group);
+    },
   };
 }

@@ -1,0 +1,197 @@
+ARCANE FOUNDRY — PHASE 10 STAGE 1.1: WORLD EXPLORATION AUDIT & HARDENING
+
+Continue developing the existing Arcane Foundry project. Repository:
+snowdasein/Arcane-Foundry Branch: main Current Stage 1 commit:
+15dc95742cd29595ffab4aef3f4b3b23989a4b96 Previous Stage 0 commit:
+91b4b632426632e0b751cf592b83e7e10361dce5
+
+This is a corrective and validation stage. Do not begin Stage 2.
+
+1.  ABSOLUTE RULES
+
+2.  Work on the existing repository. Do not restart, recreate, or
+    rewrite the project.
+
+3.  Preserve Phases 1–9 and all Stage 1 functionality.
+
+4.  Do not replace existing systems with simplified alternatives.
+
+5.  Do not introduce multiplayer or networking.
+
+6.  Preserve React, TypeScript, Vite, and Three.js architecture.
+
+7.  Preserve existing player saves and progression.
+
+8.  Do not remove existing tests or modify combat balance.
+
+9.  Never claim a test passed unless it was actually executed.
+
+10. Do not mark unverified functionality as verified.
+
+11. Keep desktop and Android browser compatibility as requirements.
+
+Inspect the current repository and compare it with the Stage 1 commit
+before modifying anything.
+
+2.  CRITICAL CORRECTION: DISCOVERY VALIDATION
+
+The previous audit identified a logical issue in
+src/world-exploration/WorldManager.ts.
+
+The discoverPoint() method searches exploration points across all
+registered regions but does not independently enforce that the requested
+discovery belongs to the player’s current region.
+
+Correct this: - A player can only discover exploration points belonging
+to the currently active region. - Direct calls to WorldManager must
+enforce this restriction. - Hidden or unvisited regions must not have
+discoveries registered through direct method calls. - Invalid region IDs
+and unknown discovery IDs must be rejected safely. - Duplicate
+discoveries must remain idempotent. - Rejected discoveries must not
+modify world state or grant rewards. - Valid discoveries must continue
+to work normally. - Preserve existing discovery identifiers and save
+compatibility.
+
+Do not rely exclusively on the interaction framework. Authoritative
+validation must exist inside the world management layer.
+
+Add regression tests: 1. Discovering a point in the current region
+succeeds. 2. Discovering a point in another region fails. 3. Discovering
+a point in a locked region fails. 4. Discovering an unknown point fails.
+5. Discovering the same point twice does not duplicate state or rewards.
+6. A rejected discovery leaves the entire world state unchanged. 7.
+Switching to a valid region allows its own discoveries.
+
+3.  WORLD TRANSITION VALIDATION
+
+Audit RegionManager and WorldManager transition behavior.
+
+Verify: - Locked regions cannot be entered. - Unknown region IDs are
+rejected. - Valid transitions update the current region. - Visited
+regions are recorded correctly. - Repeated transitions do not duplicate
+subscriptions or environment objects. - Destination spawn points are
+valid. - Failed transitions do not leave the player partially
+transitioned. - Camera state remains valid. - Temporary region resources
+are released. - Returning to a previously visited region restores its
+exploration state.
+
+Test transitions in both directions. Inspect GameEngine integration and
+ensure combat state, spell mastery, inventory, and player progression
+are not reset. Correct genuine issues.
+
+4.  PERSISTENCE AUDIT
+
+Audit WorldStorage.ts and its integration with progression storage.
+
+Verify: - World data uses an explicit schema version. - Malformed data
+cannot corrupt existing saves. - Unknown future schema versions are
+rejected safely. - Missing optional fields receive safe defaults. -
+Invalid region IDs are sanitized. - Discovery identifiers are validated
+against registered regions. - Duplicate IDs are removed. - World data
+remains independent of combat and spell progression. - Saving world
+state does not overwrite unrelated progression data. - Repeated saves do
+not produce unnecessary writes. - Storage failures do not falsely report
+successful persistence.
+
+Add tests for malformed, incomplete, duplicated, and future-version
+world saves. Never silently delete or downgrade player data.
+
+5.  THREE.JS RESOURCE LIFECYCLE AUDIT
+
+Inspect RegionWorldRenderer.ts and GameEngine integration.
+
+Verify: - Region objects are removed when leaving a region. - Disposable
+geometries and materials are released. - Textures are disposed only when
+owned by the renderer. - Shared resources are not disposed while still
+in use. - Event listeners and subscriptions are removed. - Repeated
+transitions do not accumulate objects. - Repeated initialization does
+not create duplicate environment objects. - Cleanup does not dispose
+resources owned by unrelated systems.
+
+Correct memory leaks and ownership errors. Do not indiscriminately
+dispose shared Three.js resources.
+
+6.  INTERACTION AND INPUT AUDIT
+
+Inspect InteractionFramework.ts, ExplorationOverlay.tsx, and GameEngine
+integration.
+
+Verify: - Desktop interaction works with existing input architecture. -
+Android interaction works with touch controls. - Prompts appear only
+when appropriate. - Locked entrances display requirements. - Discovery
+feedback appears after successful discovery. - Interaction state is
+cleared when leaving a region. - Invalid interactions cannot trigger
+rewards. - Multiple interactions cannot execute the same action
+simultaneously. - Touch interaction does not interfere with camera
+movement. - Existing combat input remains operational.
+
+Do not introduce a competing input system.
+
+7.  REGION CONTENT VALIDATION
+
+Verify all five registered region definitions. Each must have: - Unique
+stable ID and display name. - Valid environment and lighting
+configuration. - Valid region connections. - Valid exploration point
+IDs. - Valid unlock requirements. - Valid destination spawn
+configuration.
+
+Check duplicate identifiers and broken references. Ensure the first
+region is genuinely explorable. Do not represent unfinished regions as
+completed environments. Do not invent additional content or begin
+future-stage features.
+
+8.  REGRESSION PROTECTION
+
+Verify that corrections do not break: - First-person movement and camera
+controls. - Desktop input and Android touch controls. - Spell casting
+and selection. - Spell evolution and fusion. - Elemental mastery
+attribution. - Enemy damage and death. - Boss encounters. - Reward
+registration. - Inventory and player progression. - Existing save
+loading and saving.
+
+Do not rewrite these systems.
+
+9.  AUTOMATED TESTING
+
+Preserve every existing test. Add the regression tests described above.
+
+Execute: npm test npm run lint npm run build
+
+Report actual command output, exact passed/failed counts, and skipped
+tests separately. Investigate every failure. Do not weaken assertions or
+remove tests to obtain a passing result. If execution is prevented,
+explicitly report the limitation. Check package scripts before assuming
+what lint validates. If lint only performs TypeScript validation,
+describe it accurately.
+
+10. DOCUMENTATION
+
+Update README.md and ROADMAP.md only where necessary. Document discovery
+validation, transition safeguards, persistence validation, resource
+ownership and cleanup, new tests, and actual validation results. Do not
+mark Stage 1.1 complete until work and validation are finished.
+
+11. FINAL REPORT
+
+Provide: 1. Initial repository commit. 2. Files inspected. 3. Issues
+confirmed. 4. Issues corrected. 5. Files modified. 6. New tests added.
+7. Exact test execution results. 8. TypeScript validation results. 9.
+Production build results. 10. Resource cleanup findings. 11. Persistence
+findings. 12. Remaining limitations.
+
+Separate findings into confirmed and corrected, confirmed but not
+corrected, not reproducible, and not tested. Do not claim real Android
+browser testing unless it was performed.
+
+12. STOP CONDITION
+
+Complete ONLY Stage 1.1. Do not begin Phase 10 Stage 2. Do not implement
+NPCs, quests, puzzles, collectibles, or advanced world content. Do not
+introduce unrelated refactors.
+
+Do not publish until corrections and available validation commands are
+complete. Present the report and wait for approval.
+
+PRIORITY: Eliminate logical vulnerabilities, protect existing
+progression, guarantee reliable world state, and establish reproducible
+validation.

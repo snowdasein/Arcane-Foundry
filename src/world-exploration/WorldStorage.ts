@@ -59,6 +59,11 @@ export function createDefaultWorldSave(defaultRegionId: RegionId = 'sanctum_cour
   };
 }
 
+export interface WorldSaveValidationOptions {
+  knownRegionIds?: ReadonlySet<string>;
+  knownPointIds?: ReadonlySet<string>;
+}
+
 /**
  * Validates, sanitizes, and migrates a raw deserialized world save payload.
  * Rejects future schema versions (`> WORLD_SCHEMA_VERSION`) without mutating stored data.
@@ -66,6 +71,7 @@ export function createDefaultWorldSave(defaultRegionId: RegionId = 'sanctum_cour
 export function sanitizeAndMigrateWorldSave(
   raw: unknown,
   defaultRegionId: RegionId = 'sanctum_courtyard',
+  validation?: WorldSaveValidationOptions,
 ): WorldStorageReadResult {
   const warnings: string[] = [];
   const errors: string[] = [];
@@ -85,7 +91,24 @@ export function sanitizeAndMigrateWorldSave(
   let migrated = false;
 
   if (obj.schemaVersion !== undefined) {
-    if (typeof obj.schemaVersion !== 'number' || !Number.isFinite(obj.schemaVersion)) {
+    if (
+      typeof obj.schemaVersion !== 'number' ||
+      !Number.isFinite(obj.schemaVersion) ||
+      !Number.isInteger(obj.schemaVersion) ||
+      obj.schemaVersion < 0
+    ) {
+      if (typeof obj.schemaVersion === 'number' && obj.schemaVersion > WORLD_SCHEMA_VERSION) {
+        return {
+          ok: false,
+          data: null,
+          migrated: false,
+          futureVersionRejected: true,
+          warnings,
+          errors: [
+            `World save schema version ${obj.schemaVersion} is newer than supported version ${WORLD_SCHEMA_VERSION}. Preserving original save without overwriting.`,
+          ],
+        };
+      }
       warnings.push('Invalid schemaVersion in world save; attempting safe v1 migration.');
       migrated = true;
     } else if (obj.schemaVersion > WORLD_SCHEMA_VERSION) {
@@ -108,25 +131,61 @@ export function sanitizeAndMigrateWorldSave(
     migrated = true;
   }
 
-  const currentRegionId =
+  let currentRegionId =
     typeof obj.currentRegionId === 'string' && obj.currentRegionId.trim()
       ? (obj.currentRegionId.trim() as RegionId)
       : defaultRegionId;
   if (currentRegionId !== obj.currentRegionId) {
     warnings.push(`Invalid or missing currentRegionId; defaulted to "${defaultRegionId}".`);
   }
+  if (validation?.knownRegionIds && !validation.knownRegionIds.has(currentRegionId)) {
+    warnings.push(`Unknown currentRegionId "${currentRegionId}"; defaulted to "${defaultRegionId}".`);
+    currentRegionId = defaultRegionId;
+  }
 
-  const unlockedRegionIds = dedupeStringArray(obj.unlockedRegionIds) as RegionId[];
+  let unlockedRegionIds = dedupeStringArray(obj.unlockedRegionIds) as RegionId[];
+  if (validation?.knownRegionIds) {
+    const filtered = unlockedRegionIds.filter((id) => validation.knownRegionIds!.has(id));
+    if (filtered.length !== unlockedRegionIds.length) {
+      warnings.push(`Dropped ${unlockedRegionIds.length - filtered.length} unknown unlocked region ID(s).`);
+    }
+    unlockedRegionIds = filtered;
+  }
   if (!unlockedRegionIds.includes(defaultRegionId)) {
     unlockedRegionIds.unshift(defaultRegionId);
   }
-  const visitedRegionIds = dedupeStringArray(obj.visitedRegionIds) as RegionId[];
+
+  let visitedRegionIds = dedupeStringArray(obj.visitedRegionIds) as RegionId[];
+  if (validation?.knownRegionIds) {
+    const filtered = visitedRegionIds.filter((id) => validation.knownRegionIds!.has(id));
+    if (filtered.length !== visitedRegionIds.length) {
+      warnings.push(`Dropped ${visitedRegionIds.length - filtered.length} unknown visited region ID(s).`);
+    }
+    visitedRegionIds = filtered;
+  }
   if (!visitedRegionIds.includes(currentRegionId)) {
     visitedRegionIds.push(currentRegionId);
   }
-  const discoveredPointIds = dedupeStringArray(obj.discoveredPointIds);
+
+  let discoveredPointIds = dedupeStringArray(obj.discoveredPointIds);
+  if (validation?.knownPointIds) {
+    const filtered = discoveredPointIds.filter((id) => validation.knownPointIds!.has(id));
+    if (filtered.length !== discoveredPointIds.length) {
+      warnings.push(`Dropped ${discoveredPointIds.length - filtered.length} unknown exploration point ID(s).`);
+    }
+    discoveredPointIds = filtered;
+  }
+
   const completedObjectiveIds = dedupeStringArray(obj.completedObjectiveIds);
-  const regionFlags = sanitizeRegionFlags(obj.regionFlags);
+  const rawFlags = sanitizeRegionFlags(obj.regionFlags);
+  const regionFlags: WorldRegionFlagMap = {};
+  for (const [regionId, entry] of Object.entries(rawFlags)) {
+    if (validation?.knownRegionIds && !validation.knownRegionIds.has(regionId)) {
+      warnings.push(`Dropped flags for unknown region "${regionId}".`);
+      continue;
+    }
+    regionFlags[regionId] = entry;
+  }
 
   const savedAtMs =
     typeof obj.savedAtMs === 'number' && Number.isFinite(obj.savedAtMs) && obj.savedAtMs >= 0
@@ -162,6 +221,7 @@ export function serializeWorldSave(data: WorldSaveData): string {
 export function deserializeWorldSave(
   rawJson: string,
   defaultRegionId: RegionId = 'sanctum_courtyard',
+  validation?: WorldSaveValidationOptions,
 ): WorldStorageReadResult {
   if (typeof rawJson !== 'string' || !rawJson.trim()) {
     return {
@@ -175,7 +235,7 @@ export function deserializeWorldSave(
   }
   try {
     const parsed: unknown = JSON.parse(rawJson);
-    return sanitizeAndMigrateWorldSave(parsed, defaultRegionId);
+    return sanitizeAndMigrateWorldSave(parsed, defaultRegionId, validation);
   } catch (err) {
     return {
       ok: false,
@@ -248,7 +308,7 @@ export class LocalWorldStorage implements WorldStorageAdapter {
         try {
           storage.setItem(`${this.key}.backup`, raw);
         } catch {
-          // Best-effort backup before migration
+          res.warnings.push('Unable to store pre-migration backup of world save.');
         }
       }
       return res;

@@ -45,15 +45,21 @@ export class ExplorationTracker {
     return Array.from(this.completedObjectiveIds);
   }
 
-  setFlag(regionId: RegionId, key: string, value: boolean): void {
-    const cleanKey = key.trim();
-    if (!cleanKey) return;
-    let map = this.regionFlags.get(regionId);
+  setFlag(regionId: RegionId, key: string, value: boolean): boolean {
+    const cleanRegion = typeof regionId === 'string' ? regionId.trim() : '';
+    const cleanKey = typeof key === 'string' ? key.trim() : '';
+    if (!cleanRegion || !cleanKey) return false;
+    const nextVal = Boolean(value);
+    let map = this.regionFlags.get(cleanRegion);
     if (!map) {
       map = new Map<string, boolean>();
-      this.regionFlags.set(regionId, map);
+      this.regionFlags.set(cleanRegion, map);
     }
-    map.set(cleanKey, Boolean(value));
+    if (map.has(cleanKey) && map.get(cleanKey) === nextVal) {
+      return false;
+    }
+    map.set(cleanKey, nextVal);
+    return true;
   }
 
   getFlag(regionId: RegionId, key: string): boolean {

@@ -14,6 +14,7 @@ export type InteractableHandler = (target: InteractableInstance) => InteractionR
  */
 export class InteractionFramework {
   private readonly handlers = new Map<InteractableKind, InteractableHandler>();
+  private interacting = false;
 
   registerHandler(kind: InteractableKind, handler: InteractableHandler): void {
     this.handlers.set(kind, handler);
@@ -33,6 +34,15 @@ export class InteractionFramework {
     lookDirX?: number,
     lookDirZ?: number,
   ): InteractableInstance | null {
+    if (
+      !playerPos ||
+      !Number.isFinite(playerPos.x) ||
+      !Number.isFinite(playerPos.y) ||
+      !Number.isFinite(playerPos.z)
+    ) {
+      return null;
+    }
+
     let best: InteractableInstance | null = null;
     let bestScore = Infinity;
 
@@ -47,6 +57,16 @@ export class InteractionFramework {
 
     for (let i = 0; i < interactables.length; i++) {
       const item = interactables[i];
+      if (
+        !item ||
+        !Number.isFinite(item.position.x) ||
+        !Number.isFinite(item.position.y) ||
+        !Number.isFinite(item.position.z) ||
+        !Number.isFinite(item.radius) ||
+        item.radius <= 0
+      ) {
+        continue;
+      }
       const dx = item.position.x - playerPos.x;
       const dz = item.position.z - playerPos.z;
       const dist = Math.hypot(dx, dz);
@@ -72,6 +92,15 @@ export class InteractionFramework {
   }
 
   interact(target: InteractableInstance): InteractionResult {
+    if (this.interacting) {
+      return {
+        ok: false,
+        kind: target.kind,
+        interactableId: target.id,
+        message: 'Interaction already in progress.',
+        reason: 'Re-entrant interaction rejected.',
+      };
+    }
     const handler = this.handlers.get(target.kind);
     if (!handler) {
       return {
@@ -82,6 +111,11 @@ export class InteractionFramework {
         reason: `No handler registered for interactable kind "${target.kind}".`,
       };
     }
-    return handler(target);
+    this.interacting = true;
+    try {
+      return handler(target);
+    } finally {
+      this.interacting = false;
+    }
   }
 }
