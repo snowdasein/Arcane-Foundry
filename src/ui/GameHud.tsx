@@ -1,4 +1,4 @@
-import { Award, Flame, Pause, RotateCcw, SlidersHorizontal, Swords, Volume2, VolumeX } from 'lucide-react';
+import { Award, Compass, Flame, Pause, RotateCcw, SlidersHorizontal, Swords, Volume2, VolumeX } from 'lucide-react';
 import { QUALITY_ORDER, QUALITY_PRESETS, type QualityTier } from '../core/config';
 import type { EngineSnapshot } from '../core/state';
 
@@ -8,10 +8,12 @@ interface GameHudProps {
   forgeOpen: boolean;
   combatTestOpen: boolean;
   progressionOpen: boolean;
+  worldOpen: boolean;
   onToggleControls: () => void;
   onOpenForge: () => void;
   onToggleCombatTest: () => void;
   onToggleProgression: () => void;
+  onToggleWorld: () => void;
   onSelectSensitivity: (value: number) => void;
   onSelectQuality: (tier: QualityTier) => void;
   onToggleMute: () => void;
@@ -31,10 +33,12 @@ export function GameHud({
   forgeOpen,
   combatTestOpen,
   progressionOpen,
+  worldOpen,
   onToggleControls,
   onOpenForge,
   onToggleCombatTest,
   onToggleProgression,
+  onToggleWorld,
   onSelectSensitivity,
   onSelectQuality,
   onToggleMute,
@@ -53,7 +57,7 @@ export function GameHud({
             <div className="text-[10px] sm:text-xs text-[#efe7d6] hud-text-shadow mt-1 tabular-nums whitespace-nowrap truncate">
               <span className="hidden sm:inline">
                 {snapshot.activeArena === 'sanctum'
-                  ? 'Sanctum Courtyard'
+                  ? snapshot.world.currentRegionName
                   : snapshot.bossHud.arenaName || 'Boss Arena'}{' '}
                 ·{' '}
               </span>
@@ -103,6 +107,26 @@ export function GameHud({
             >
               <Swords className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#f29182] shrink-0" />
               <span className="hidden sm:inline">Combat</span>
+            </button>
+
+            <button
+              type="button"
+              tabIndex={-1}
+              data-testid="open-world-button"
+              aria-label="World Regions"
+              aria-pressed={worldOpen}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onToggleWorld();
+              }}
+              className={`min-h-[44px] sm:min-h-[40px] px-2 sm:px-3 rounded-md flex items-center justify-center gap-1 sm:gap-1.5 border font-semibold text-[11px] sm:text-xs tracking-wide transition-colors cursor-pointer whitespace-nowrap ${
+                worldOpen
+                  ? 'bg-[#359ca3] border-[#a8f5f9] text-[#0c1622]'
+                  : 'bg-[#172836]/90 hover:bg-[#1f3649] border-[#6ce5ec]/50 text-[#e4fbff]'
+              }`}
+            >
+              <Compass className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#6ce5ec] shrink-0" />
+              <span className="hidden sm:inline">World</span>
             </button>
 
             <button

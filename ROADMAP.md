@@ -86,8 +86,23 @@
 - Deep mastery sanitization, deduplicated ID arrays, `.backup` raw save preservation before migration, and non-destructive rejection of incompatible future schema versions.
 - Automated `src/tests/phase10_stage0.test.ts` regression suite integrated into `npm test` (103/103 passing).
 
-## Phase 10 — Campaign Encounters & Content Expansion (Planned)
+## Phase 10 / Stage 1 — World Exploration Foundation (Completed)
 
-- World exploration systems, encounter chain selection, arena victory summary screen, and repeatable mastery challenges (not yet implemented).
-- Additional spell customization presets and unlockable arena modifiers.
+- Modular pure-simulation `src/world-exploration/` subsystem (`WorldTypes`, `RegionDefinitions`, `RegionManager`, `ExplorationTracker`, `InteractionFramework`, `WorldStorage`, `WorldManager`) with zero React or Three.js dependencies.
+- Five distinct registered regions with unique IDs, palettes, lighting, fog, colliders, connections, unlock requirements, and exploration points:
+  - **Sanctum Courtyard** (`explorable` hub, unlocked by default).
+  - **Ember Foundry** (`foundational` environment, unlocked by default for immediate bidirectional travel).
+  - **Frostspire Ridge**, **Sunken Observatory**, **Obsidian Citadel** (`foundational` environments, unlocked via discoveries, player level, and boss defeat).
+- Seamless interactive region transitions inside `GameEngine` preserving first-person camera/controls, active progression, spell mastery, and custom spells; camera aim colliders and boss-arena exit restore the active exploration region.
+- Clean Three.js resource lifecycle (`RegionWorldRenderer.ts`) with tracked geometry/material disposal on every region transition and interactable rebuild.
+- Reusable proximity interaction framework (`KeyG` on desktop + tappable `>= 44px` prompt button on touchscreens) implementing `region_entrance` and `exploration_point` while exposing extension slots for future `npc`, `object`, `mechanism`, `quest_object`, and `puzzle_component` handlers.
+- Isolated versioned persistence (`arcane_foundry.world.v1`, `.backup` before migration, non-destructive future-schema rejection, zero changes to `arcane_foundry.progression.v1` or custom spell saves).
+- Minimal non-obstructive `ExplorationOverlay.tsx` (current region indicator, proximity interact prompt, brief transition fade & toast, collapsible **World** regions drawer toggled with `N` or HUD button).
+- Automated `src/tests/phase10_stage1.test.ts` covering all 14 required world exploration tests (117/117 total passing).
+
+## Phase 10 / Stage 2+ — World Content Expansion (Planned)
+
+- Full region detail passes for Ember Foundry, Frostspire Ridge, Sunken Observatory, and Obsidian Citadel (currently foundational environments).
+- NPCs, dialogue, quests, puzzles, mechanisms, dungeons, and encounter chains built on top of `InteractionFramework` and `ExplorationTracker`.
+- Victory summary screen, repeatable mastery challenges, and unlockable arena modifiers.
 - Multiplayer and cloud account synchronization remain explicitly deferred until the single-player game loop is complete.

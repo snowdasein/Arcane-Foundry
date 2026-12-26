@@ -1,0 +1,309 @@
+ARCANE FOUNDRY — PHASE 10 STAGE 1: WORLD EXPLORATION FOUNDATION
+
+Continue developing the existing Arcane Foundry project.
+
+Repository: snowdasein/Arcane-Foundry Branch: main
+
+PROJECT STATUS
+
+Phases 1–9 have been implemented.
+
+Phase 10 Stage 0 has been completed and published in commit:
+
+91b4b632426632e0b751cf592b83e7e10361dce5
+
+Stage 0 introduced regression hardening, damage attribution tracking,
+reward atomicity, spell mastery persistence improvements, evolved/fused
+spell identity safeguards, and save migration protections.
+
+Previously reported validation results: - 103/103 tests passing. -
+TypeScript validation passing. - Production build successful.
+
+Verify the current repository state before making changes. Do not assume
+previous validation results remain valid.
+
+1.  ABSOLUTE DEVELOPMENT RULES
+
+2.  Extend the existing project. Do not restart or recreate it.
+
+3.  Do not replace or rewrite existing systems unnecessarily.
+
+4.  Preserve all Phase 1–9 functionality.
+
+5.  Preserve the existing React, TypeScript, Vite, and Three.js
+    architecture.
+
+6.  Preserve combat, magic, spell progression, enemies, bosses, rewards,
+    inventory, and save systems.
+
+7.  Do not introduce multiplayer, networking, or synchronization.
+
+8.  Keep the game browser-based, 3D, first-person, and playable on
+    desktop and Android browsers.
+
+9.  Preserve existing mobile controls and camera behavior.
+
+10. Avoid unnecessary dependencies.
+
+11. Never replace real systems with mock implementations.
+
+12. Never claim a feature works without implementing and testing it.
+
+13. Never silently discard or overwrite existing player data.
+
+Inspect the repository and understand its architecture before editing.
+
+2.  STAGE 1 OBJECTIVE
+
+Build the foundational world exploration architecture.
+
+Establish: - World state management. - Region definitions and
+registration. - Region transitions. - Exploration state. - World
+interaction architecture. - Discovery tracking. - World persistence
+integration. - A functional exploration environment.
+
+Do not implement the complete quest, NPC, or puzzle systems yet.
+
+3.  WORLD ARCHITECTURE
+
+Create a modular architecture integrated with the existing GameEngine.
+
+Implement or extend appropriate modules for: - WorldManager. -
+RegionManager. - Region definitions and configuration. - World state. -
+Region transition handling. - Exploration tracking. - World interaction
+interfaces. - World persistence integration.
+
+Follow existing project naming conventions and directory structure.
+
+Avoid duplicating existing functionality.
+
+World state must maintain: - Current region ID. - Previously visited
+regions. - Unlocked regions. - Discovered locations. - Completed
+exploration objectives. - Region-specific progression flags. - Current
+interaction state.
+
+World state must remain independent of temporary combat state.
+
+Region transitions must never accidentally reset spell mastery,
+inventory, character progression, or existing player data.
+
+4.  FIVE REGION DEFINITIONS
+
+Prepare the architecture for five distinct regions.
+
+Each region must have: - Stable region ID. - Display name. -
+Description. - Environment identity. - Visual atmosphere. - Lighting
+configuration. - Environmental color palette. - Ambient effects. -
+Exploration points. - Region connections. - Unlock requirements. -
+Unique discovery identifiers.
+
+Each region must be independently configurable and expandable.
+
+Create all five region definitions, but prioritize making the first
+region fully explorable.
+
+The remaining four may have functional foundational environments, but
+must not be presented as finished content.
+
+Do not create five identical environments.
+
+5.  REGION TRANSITIONS
+
+Implement functional region transitions.
+
+Players must travel between unlocked regions through designated
+transition points.
+
+Requirements: - Transitions triggered through actual player
+interaction. - Locked regions communicate their requirements. - Current
+region updates correctly. - Player appears at the correct destination
+spawn point. - First-person camera remains correctly configured. -
+Movement and controls remain functional. - Temporary environment
+resources are properly cleaned up. - Repeated transitions must not
+duplicate objects, listeners, or subscriptions. - Transitions must not
+duplicate rewards or progression events.
+
+Provide appropriate visual feedback during transitions.
+
+Avoid unnecessary loading screens.
+
+6.  EXPLORATION SYSTEM
+
+Implement foundational exploration mechanics.
+
+Players must be able to: - Move freely through the first region. -
+Discover designated exploration locations. - Interact with environmental
+objects. - Activate exploration points. - Receive visual feedback when
+discovering something. - Revisit previously discovered locations without
+receiving duplicate rewards.
+
+Every exploration point must have a stable unique ID.
+
+Discovery state must be independent of temporary visual objects.
+
+Do not award arbitrary currency or progression resources for simply
+walking around.
+
+Prepare the architecture for future quests, collectibles, NPC
+interactions, and environmental puzzles.
+
+7.  INTERACTION FRAMEWORK
+
+Create a reusable interaction framework supporting: - Region
+entrances. - Exploration points. - NPCs. - Objects. - Environmental
+mechanisms. - Quest-related objects. - Puzzle components.
+
+For this stage, implement region entrances and exploration points.
+
+Interactions must support: - Desktop mouse and keyboard. - Android touch
+controls.
+
+Avoid requiring precise clicks on small objects.
+
+Reuse existing interaction conventions where possible. Do not create
+competing interaction systems.
+
+8.  PERSISTENCE
+
+Integrate world exploration state with the existing progression and save
+architecture.
+
+Do not replace the existing persistence system.
+
+Do not overwrite or invalidate existing saves.
+
+Persist: - Current region. - Unlocked regions. - Visited regions. -
+Discovered exploration points. - Region-specific progression flags.
+
+Requirements: - Version world save data. - Validate loaded and imported
+data. - Handle missing or malformed fields safely. - Preserve
+compatibility with existing player saves. - Avoid unnecessary
+synchronous storage writes. - Prevent duplicate discovery rewards. -
+Never silently downgrade unknown future save versions.
+
+Implement and document any required migration safely.
+
+9.  USER INTERFACE
+
+Create the minimum UI required for exploration.
+
+Players must understand: - Current region. - Available region
+entrances. - Locked regions and their requirements. - Discovered
+exploration locations. - Available interactions. - Successful
+discoveries.
+
+Maintain Arcane Foundry’s existing visual identity.
+
+Do not redesign the entire HUD or remove combat HUD elements.
+
+Exploration UI must not obstruct first-person gameplay.
+
+Ensure Android readability and accessibility.
+
+10. PERFORMANCE AND MOBILE COMPATIBILITY
+
+Maintain Android browser compatibility.
+
+Pay particular attention to: - Three.js object lifecycle. - Geometry and
+material reuse. - Texture memory. - Event listener cleanup. - Animation
+loop integration. - Scene transitions. - Touch interaction. - Camera
+behavior. - Memory leaks from repeated region loading.
+
+Avoid unnecessarily expensive post-processing.
+
+Do not introduce large external assets or dependencies without technical
+justification.
+
+11. REGRESSION PROTECTION
+
+Verify that these existing systems remain operational: - First-person
+movement. - Camera controls. - Desktop input. - Android touch input. -
+Spell casting. - Spell selection. - Spell evolution. - Spell fusion. -
+Elemental mastery attribution. - Enemy damage and death. - Boss
+encounters. - Reward registration. - Inventory and progression. - Save
+loading and saving.
+
+World transitions must not break combat initialization or leave the
+player in an invalid state.
+
+Do not modify combat balance unless strictly necessary for integration.
+
+12. REQUIRED TESTS
+
+Add automated tests for:
+
+1.  Region registration.
+2.  Duplicate region ID rejection.
+3.  Region unlocking.
+4.  Locked region transition rejection.
+5.  Valid region transitions.
+6.  Visited region tracking.
+7.  Exploration point discovery.
+8.  Duplicate discovery prevention.
+9.  World state serialization.
+10. World state deserialization.
+11. Malformed world save handling.
+12. Existing progression save compatibility.
+13. Repeated transitions without duplicated state.
+14. Cleanup of temporary region resources.
+
+Run the actual project validation commands: - npm test - npm run lint -
+npm run build
+
+Do not modify or remove existing tests merely to make them pass.
+
+Investigate and correct underlying failures.
+
+13. DOCUMENTATION
+
+Update relevant documentation.
+
+Explain: - World architecture. - Region registration. - Region
+configuration. - Transition lifecycle. - Exploration discovery
+tracking. - Persistence format. - How future stages should extend these
+systems.
+
+Update ROADMAP.md to reflect actual implementation status.
+
+Do not mark unfinished systems as completed.
+
+14. COMPLETION REPORT
+
+When Stage 1 is complete, provide:
+
+1.  Architecture inspected before implementation.
+2.  Files created.
+3.  Files modified.
+4.  Existing systems reused.
+5.  New systems implemented.
+6.  Region functionality status.
+7.  Persistence and migration details.
+8.  Automated tests added.
+9.  Exact test results.
+10. TypeScript validation results.
+11. Production build results.
+12. Known limitations.
+13. Android-specific considerations.
+14. Remaining work for Stage 2.
+
+Clearly distinguish between: - Implemented and tested. - Implemented but
+not independently tested. - Planned but not implemented.
+
+Do not claim Android browser compatibility has been physically verified
+unless an actual Android browser test was performed.
+
+15. STOP CONDITION
+
+Complete ONLY Phase 10 Stage 1.
+
+Do not automatically begin Stage 2.
+
+Do not implement the complete NPC, quest, puzzle, or advanced
+world-content systems.
+
+Do not publish changes until implementation and validation are complete.
+
+Present the completion report and wait for approval before continuing.
+
+Priority: architectural correctness, compatibility with Phases 1–9, and
+a functional exploration foundation—not the quantity of new features.

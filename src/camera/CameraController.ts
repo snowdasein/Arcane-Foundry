@@ -369,6 +369,7 @@ export class CameraController {
   private deadBlend = 0;
   private impactFeedbackScale = 1;
   private aspect = 16 / 9;
+  private activeColliders: readonly ArenaCollider[] = ARENA_COLLIDERS;
 
   private readonly titlePos = new THREE.Vector3(5.2, 3.8, 13.2);
   private readonly titleLookAt = new THREE.Vector3(0, 4.2, -3.2);
@@ -450,10 +451,17 @@ export class CameraController {
     this.deadState = isDead;
   }
 
-  snapToPlayer(playerPos: Vec3Mutable): void {
-    this.targetYaw = FP_DEFAULT_YAW;
+  setColliders(colliders: readonly ArenaCollider[]): void {
+    this.activeColliders = colliders;
+  }
+
+  snapToPlayer(playerPos: Vec3Mutable, yawOverride?: number): void {
+    const yaw = typeof yawOverride === 'number' && Number.isFinite(yawOverride)
+      ? yawOverride
+      : FP_DEFAULT_YAW;
+    this.targetYaw = yaw;
     this.targetPitch = FP_DEFAULT_PITCH;
-    this.currentYaw = FP_DEFAULT_YAW;
+    this.currentYaw = yaw;
     this.currentPitch = FP_DEFAULT_PITCH;
     this.landingDip = 0;
     this.recoilPitch = 0;
@@ -498,7 +506,7 @@ export class CameraController {
       this.aimCamPosScratch,
       this.aimCamDirScratch,
       playerPos,
-      ARENA_COLLIDERS,
+      this.activeColliders,
       targets,
       { targetedRange, handOrigin },
       {

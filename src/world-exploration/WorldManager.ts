@@ -1,0 +1,599 @@
+import { ExplorationTracker } from './ExplorationTracker';
+import { InteractionFramework } from './InteractionFramework';
+import { REGION_DEFINITIONS } from './RegionDefinitions';
+import { RegionManager } from './RegionManager';
+import { LocalWorldStorage, WORLD_SCHEMA_VERSION } from './WorldStorage';
+import type {
+  DiscoveryResult,
+  InteractableInstance,
+  InteractionResult,
+  RegionDefinition,
+  RegionId,
+  TransitionResult,
+  Vec3Position,
+  WorldConnectionSnapshot,
+  WorldEvent,
+  WorldSaveData,
+  WorldSnapshot,
+  WorldStorageAdapter,
+  WorldUnlockContext,
+} from './WorldTypes';
+
+export interface WorldManagerOptions {
+  regions?: readonly RegionDefinition[];
+  initialRegionId?: RegionId;
+  storage?: WorldStorageAdapter;
+  persistDebounceMs?: number;
+  autoHydrate?: boolean;
+}
+
+const DEFAULT_REGION_ID: RegionId = 'sanctum_courtyard';
+
+/**
+ * Pure simulation coordinator for Arcane Foundry world exploration:
+ * manages region registry, active region transitions, unlock rules, discovery state,
+ * reusable proximity interactions, and debounced isolated persistence.
+ */
+export class WorldManager {
+  public readonly regions: RegionManager;
+  public readonly exploration = new ExplorationTracker();
+  public readonly interactions = new InteractionFramework();
+
+  private readonly storage: WorldStorageAdapter;
+  private readonly defaultRegionId: RegionId;
+  private readonly persistDebounceMs: number;
+  private readonly listeners = new Set<(event: WorldEvent) => void>();
+
+  private currentRegionId: RegionId;
+  private nearbyInteractable: InteractableInstance | null = null;
+  private lastUnlockContext: WorldUnlockContext = {
+    playerLevel: 1,
+    defeatedBossIds: new Set<string>(),
+    elementMasteryLevels: {},
+    discoveredPointIds: new Set<string>(),
+    visitedRegionIds: new Set<string>(),
+  };
+
+  private saveTimer: ReturnType<typeof setTimeout> | null = null;
+  private pendingPersist = false;
+  private saveBlockedByFutureVersion = false;
+
+  constructor(options: WorldManagerOptions = {}) {
+    const initialRegions = options.regions ?? REGION_DEFINITIONS;
+    this.regions = new RegionManager(initialRegions);
+    this.defaultRegionId =
+      options.initialRegionId && this.regions.has(options.initialRegionId)
+        ? options.initialRegionId
+        : initialRegions[0]?.id ?? DEFAULT_REGION_ID;
+    this.currentRegionId = this.defaultRegionId;
+    this.regions.unlock(this.defaultRegionId);
+    this.regions.markVisited(this.defaultRegionId);
+
+    this.storage = options.storage ?? new LocalWorldStorage();
+    this.persistDebounceMs = Math.max(0, options.persistDebounceMs ?? 400);
+
+    // Stage 1 built-in interaction handlers (extensible for NPCs, quests, mechanisms, puzzles)
+    this.interactions.registerHandler('region_entrance', (target) => {
+      if (!target.targetRegionId) {
+        return {
+          ok: false,
+          kind: target.kind,
+          interactableId: target.id,
+          message: 'This passage has no destination.',
+          reason: 'Missing targetRegionId.',
+        };
+      }
+      const res = this.transitionToRegion(target.targetRegionId, target.connectionId);
+      if (!res.ok) {
+        return {
+          ok: false,
+          kind: target.kind,
+          interactableId: target.id,
+          message: res.reason ?? 'Region is locked.',
+          reason: res.reason,
+          transition: res,
+        };
+      }
+      const dest = this.regions.get(target.targetRegionId);
+      return {
+        ok: true,
+        kind: target.kind,
+        interactableId: target.id,
+        message: `Entered ${dest?.displayName ?? target.targetRegionId}.`,
+        transition: res,
+      };
+    });
+
+    this.interactions.registerHandler('exploration_point', (target) => {
+      const pointId = target.explorationPointId ?? target.id;
+      const res = this.discoverPoint(pointId);
+      if (!res.ok) {
+        return {
+          ok: false,
+          kind: target.kind,
+          interactableId: target.id,
+          message: res.reason ?? 'Unable to inspect landmark.',
+          reason: res.reason,
+          discovery: res,
+        };
+      }
+      return {
+        ok: true,
+        kind: target.kind,
+        interactableId: target.id,
+        message: res.newlyDiscovered
+          ? `Discovered: ${res.name}`
+          : `${res.name} (already discovered)`,
+        discovery: res,
+      };
+    });
+
+    if (options.autoHydrate !== false) {
+      const loaded = this.storage.load();
+      if (loaded.futureVersionRejected) {
+        this.saveBlockedByFutureVersion = true;
+        this.emit({
+          type: 'storage_warning',
+          message: loaded.errors[0] ?? 'Newer world save detected; original save preserved.',
+        });
+      } else if (loaded.ok && loaded.data) {
+        this.hydrateFromSave(loaded.data);
+      } else if (!loaded.ok && loaded.errors.length > 0) {
+        this.emit({
+          type: 'storage_warning',
+          message: loaded.errors[0],
+        });
+      }
+    }
+  }
+
+  onEvent(listener: (event: WorldEvent) => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  private emit(event: WorldEvent): void {
+    for (const listener of this.listeners) {
+      listener(event);
+    }
+  }
+
+  getCurrentRegionId(): RegionId {
+    return this.currentRegionId;
+  }
+
+  getCurrentRegion(): RegionDefinition {
+    const def = this.regions.get(this.currentRegionId) ?? this.regions.get(this.defaultRegionId);
+    if (!def) {
+      throw new Error(`No registered region found for "${this.currentRegionId}".`);
+    }
+    return def;
+  }
+
+  isSaveBlockedByFutureVersion(): boolean {
+    return this.saveBlockedByFutureVersion;
+  }
+
+  /**
+   * Updates progression context used to evaluate region unlock rules.
+   */
+  syncUnlockContext(
+    partial: Pick<WorldUnlockContext, 'playerLevel' | 'defeatedBossIds' | 'elementMasteryLevels'>,
+  ): RegionId[] {
+    this.lastUnlockContext = {
+      playerLevel: partial.playerLevel,
+      defeatedBossIds: new Set(partial.defeatedBossIds),
+      elementMasteryLevels: { ...partial.elementMasteryLevels },
+      discoveredPointIds: this.exploration.getDiscoveredSet(),
+      visitedRegionIds: new Set(this.regions.getVisitedIds()),
+    };
+    const unlocked = this.regions.evaluateUnlocks(this.lastUnlockContext);
+    for (let i = 0; i < unlocked.length; i++) {
+      const id = unlocked[i];
+      const def = this.regions.get(id);
+      this.emit({ type: 'region_unlocked', regionId: id, name: def?.displayName ?? id });
+    }
+    if (unlocked.length > 0) {
+      this.schedulePersist();
+    }
+    return unlocked;
+  }
+
+  private reevaluateUnlocks(): RegionId[] {
+    const ctx: WorldUnlockContext = {
+      playerLevel: this.lastUnlockContext.playerLevel,
+      defeatedBossIds: this.lastUnlockContext.defeatedBossIds,
+      elementMasteryLevels: this.lastUnlockContext.elementMasteryLevels,
+      discoveredPointIds: this.exploration.getDiscoveredSet(),
+      visitedRegionIds: new Set(this.regions.getVisitedIds()),
+    };
+    const unlocked = this.regions.evaluateUnlocks(ctx);
+    for (let i = 0; i < unlocked.length; i++) {
+      const id = unlocked[i];
+      const def = this.regions.get(id);
+      this.emit({ type: 'region_unlocked', regionId: id, name: def?.displayName ?? id });
+    }
+    return unlocked;
+  }
+
+  unlockRegion(regionId: RegionId): boolean {
+    const changed = this.regions.unlock(regionId);
+    if (changed) {
+      const def = this.regions.get(regionId);
+      this.emit({ type: 'region_unlocked', regionId, name: def?.displayName ?? regionId });
+      this.schedulePersist();
+    }
+    return changed;
+  }
+
+  transitionToRegion(targetRegionId: RegionId, connectionId?: string): TransitionResult {
+    const fromRegionId = this.currentRegionId;
+    const targetDef = this.regions.get(targetRegionId);
+    if (!targetDef) {
+      return {
+        ok: false,
+        fromRegionId,
+        toRegionId: targetRegionId,
+        spawn: { x: 0, y: 0, z: 0 },
+        yaw: 0,
+        reason: `Region "${targetRegionId}" does not exist.`,
+      };
+    }
+
+    if (!this.regions.isUnlocked(targetRegionId)) {
+      const reason = this.regions.getLockReason(targetRegionId) ?? 'Region is locked.';
+      this.emit({
+        type: 'region_locked_denied',
+        regionId: targetRegionId,
+        name: targetDef.displayName,
+        reason,
+      });
+      return {
+        ok: false,
+        fromRegionId,
+        toRegionId: targetRegionId,
+        spawn: { ...targetDef.defaultSpawn },
+        yaw: targetDef.defaultYaw,
+        reason,
+      };
+    }
+
+    const fromDef = this.regions.get(fromRegionId);
+    const matchingConn = connectionId
+      ? fromDef?.connections.find((c) => c.id === connectionId)
+      : fromDef?.connections.find((c) => c.targetRegionId === targetRegionId);
+
+    const spawn = matchingConn ? { ...matchingConn.destinationSpawn } : { ...targetDef.defaultSpawn };
+    const yaw = matchingConn ? matchingConn.destinationYaw : targetDef.defaultYaw;
+
+    if (fromRegionId === targetRegionId) {
+      return {
+        ok: true,
+        fromRegionId,
+        toRegionId: targetRegionId,
+        spawn,
+        yaw,
+        alreadyInRegion: true,
+      };
+    }
+
+    this.currentRegionId = targetRegionId;
+    const firstVisit = this.regions.markVisited(targetRegionId);
+    this.nearbyInteractable = null;
+    this.reevaluateUnlocks();
+    this.schedulePersist();
+    this.emit({
+      type: 'region_changed',
+      fromRegionId,
+      toRegionId: targetRegionId,
+      toName: targetDef.displayName,
+      firstVisit,
+    });
+
+    return {
+      ok: true,
+      fromRegionId,
+      toRegionId: targetRegionId,
+      spawn,
+      yaw,
+    };
+  }
+
+  discoverPoint(pointId: string): DiscoveryResult {
+    const found = this.findExplorationPoint(pointId);
+    if (!found) {
+      return {
+        ok: false,
+        pointId,
+        regionId: this.currentRegionId,
+        name: pointId,
+        newlyDiscovered: false,
+        newlyUnlockedRegions: [],
+        reason: `Exploration point "${pointId}" is not registered.`,
+      };
+    }
+
+    const newlyDiscovered = this.exploration.discoverPoint(pointId);
+    let newlyUnlockedRegions: RegionId[] = [];
+    if (newlyDiscovered) {
+      newlyUnlockedRegions = this.reevaluateUnlocks();
+      this.schedulePersist();
+      this.emit({
+        type: 'point_discovered',
+        pointId: found.id,
+        regionId: found.regionId,
+        name: found.name,
+      });
+    }
+
+    return {
+      ok: true,
+      pointId: found.id,
+      regionId: found.regionId,
+      name: found.name,
+      newlyDiscovered,
+      newlyUnlockedRegions,
+    };
+  }
+
+  private findExplorationPoint(pointId: string) {
+    const all = this.regions.list();
+    for (let i = 0; i < all.length; i++) {
+      const pts = all[i].explorationPoints;
+      for (let j = 0; j < pts.length; j++) {
+        if (pts[j].id === pointId) return pts[j];
+      }
+    }
+    return undefined;
+  }
+
+  completeObjective(objectiveId: string): boolean {
+    const added = this.exploration.completeObjective(objectiveId);
+    if (added) {
+      this.schedulePersist();
+      this.emit({ type: 'objective_completed', objectiveId });
+    }
+    return added;
+  }
+
+  setRegionFlag(regionId: RegionId, key: string, value: boolean): void {
+    this.exploration.setFlag(regionId, key, value);
+    this.schedulePersist();
+    this.emit({ type: 'flag_set', regionId, key, value });
+  }
+
+  getActiveInteractables(regionId: RegionId = this.currentRegionId): InteractableInstance[] {
+    const region = this.regions.get(regionId);
+    if (!region) return [];
+    const list: InteractableInstance[] = [];
+
+    for (let i = 0; i < region.connections.length; i++) {
+      const conn = region.connections[i];
+      const target = this.regions.get(conn.targetRegionId);
+      const unlocked = this.regions.isUnlocked(conn.targetRegionId);
+      const lockReason = unlocked ? undefined : this.regions.getLockReason(conn.targetRegionId) ?? undefined;
+      list.push({
+        id: conn.id,
+        kind: 'region_entrance',
+        regionId,
+        label: conn.label,
+        subtitle: target?.displayName ?? conn.targetRegionId,
+        position: conn.entrancePosition,
+        radius: conn.interactRadius ?? 2.8,
+        locked: !unlocked,
+        lockReason,
+        targetRegionId: conn.targetRegionId,
+        connectionId: conn.id,
+      });
+    }
+
+    for (let i = 0; i < region.explorationPoints.length; i++) {
+      const pt = region.explorationPoints[i];
+      const discovered = this.exploration.isDiscovered(pt.id);
+      list.push({
+        id: pt.id,
+        kind: 'exploration_point',
+        regionId,
+        label: pt.name,
+        subtitle: discovered ? 'Discovered' : 'Inspect Landmark',
+        position: pt.position,
+        radius: pt.interactRadius ?? 2.6,
+        explorationPointId: pt.id,
+        discovered,
+      });
+    }
+
+    return list;
+  }
+
+  /**
+   * Evaluates player proximity against active interactables.
+   * Returns `true` only when the highlighted interactable changed (prevents 60Hz React churn).
+   */
+  updateNearbyInteractable(
+    playerPos: Vec3Position,
+    lookDirX?: number,
+    lookDirZ?: number,
+  ): boolean {
+    const prev = this.nearbyInteractable;
+    const next = this.interactions.findNearestInteractable(
+      this.getActiveInteractables(),
+      playerPos,
+      lookDirX,
+      lookDirZ,
+    );
+    const changed =
+      (prev?.id ?? '') !== (next?.id ?? '') ||
+      Boolean(prev?.locked) !== Boolean(next?.locked) ||
+      Boolean(prev?.discovered) !== Boolean(next?.discovered);
+    this.nearbyInteractable = next;
+    return changed;
+  }
+
+  getNearbyInteractable(): InteractableInstance | null {
+    return this.nearbyInteractable;
+  }
+
+  interactNearest(playerPos?: Vec3Position, lookDirX?: number, lookDirZ?: number): InteractionResult | null {
+    if (playerPos) {
+      this.updateNearbyInteractable(playerPos, lookDirX, lookDirZ);
+    }
+    const target = this.nearbyInteractable;
+    if (!target) return null;
+    return this.interactions.interact(target);
+  }
+
+  toSaveData(): WorldSaveData {
+    return {
+      schemaVersion: WORLD_SCHEMA_VERSION,
+      currentRegionId: this.currentRegionId,
+      unlockedRegionIds: this.regions.getUnlockedIds(),
+      visitedRegionIds: this.regions.getVisitedIds(),
+      discoveredPointIds: this.exploration.getDiscoveredIds(),
+      completedObjectiveIds: this.exploration.getCompletedObjectiveIds(),
+      regionFlags: this.exploration.exportFlags(),
+      savedAtMs: Date.now(),
+    };
+  }
+
+  hydrateFromSave(save: WorldSaveData): void {
+    this.regions.hydrateState(save.unlockedRegionIds, save.visitedRegionIds);
+    this.exploration.hydrate(
+      save.discoveredPointIds,
+      save.completedObjectiveIds,
+      save.regionFlags,
+    );
+    // Only land in saved region if it is registered and unlocked
+    if (this.regions.has(save.currentRegionId) && this.regions.isUnlocked(save.currentRegionId)) {
+      this.currentRegionId = save.currentRegionId;
+    } else {
+      this.currentRegionId = this.defaultRegionId;
+    }
+    this.regions.markVisited(this.currentRegionId);
+    this.nearbyInteractable = null;
+  }
+
+  private schedulePersist(): void {
+    if (this.saveBlockedByFutureVersion) return;
+    this.pendingPersist = true;
+    if (this.persistDebounceMs === 0) {
+      this.saveNow();
+      return;
+    }
+    if (this.saveTimer !== null) return;
+    this.saveTimer = setTimeout(() => {
+      this.saveTimer = null;
+      this.flushPendingPersistence();
+    }, this.persistDebounceMs);
+  }
+
+  saveNow(): boolean {
+    if (this.saveBlockedByFutureVersion) return false;
+    if (this.saveTimer !== null) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
+    const ok = this.storage.save(this.toSaveData());
+    if (ok) {
+      this.pendingPersist = false;
+    }
+    return ok;
+  }
+
+  flushPendingPersistence(): boolean {
+    if (!this.pendingPersist) return true;
+    return this.saveNow();
+  }
+
+  resetWorld(): void {
+    this.currentRegionId = this.defaultRegionId;
+    this.regions.reset(this.defaultRegionId);
+    this.exploration.reset();
+    this.nearbyInteractable = null;
+    if (!this.saveBlockedByFutureVersion) {
+      this.storage.clear();
+      this.saveNow();
+    }
+    this.emit({ type: 'world_reset' });
+  }
+
+  dispose(): void {
+    this.flushPendingPersistence();
+    if (this.saveTimer !== null) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
+    this.listeners.clear();
+  }
+
+  getSnapshot(): WorldSnapshot {
+    const current = this.getCurrentRegion();
+    const allRegionDefs = this.regions.list();
+
+    let totalDiscoverablePoints = 0;
+    const allRegions = allRegionDefs.map((def) => {
+      const discoveredCount = def.explorationPoints.filter((p) =>
+        this.exploration.isDiscovered(p.id),
+      ).length;
+      totalDiscoverablePoints += def.explorationPoints.length;
+      const unlocked = this.regions.isUnlocked(def.id);
+      return {
+        id: def.id,
+        name: def.displayName,
+        status: def.status,
+        unlocked,
+        visited: this.regions.isVisited(def.id),
+        lockReason: unlocked ? null : this.regions.getLockReason(def.id),
+        discoveredCount,
+        totalPoints: def.explorationPoints.length,
+      };
+    });
+
+    const connections: WorldConnectionSnapshot[] = current.connections.map((conn) => {
+      const target = this.regions.get(conn.targetRegionId);
+      const unlocked = this.regions.isUnlocked(conn.targetRegionId);
+      const targetPoints = target?.explorationPoints ?? [];
+      return {
+        id: conn.id,
+        targetRegionId: conn.targetRegionId,
+        targetName: target?.displayName ?? conn.targetRegionId,
+        targetStatus: target?.status ?? 'foundational',
+        label: conn.label,
+        unlocked,
+        visited: this.regions.isVisited(conn.targetRegionId),
+        lockReason: unlocked ? null : this.regions.getLockReason(conn.targetRegionId),
+        discoveredCount: targetPoints.filter((p) => this.exploration.isDiscovered(p.id)).length,
+        totalPoints: targetPoints.length,
+      };
+    });
+
+    const currentRegionPoints = current.explorationPoints.map((pt) => ({
+      id: pt.id,
+      name: pt.name,
+      description: pt.description,
+      category: pt.category,
+      discovered: this.exploration.isDiscovered(pt.id),
+    }));
+
+    return {
+      currentRegionId: current.id,
+      currentRegionName: current.displayName,
+      currentRegionSubtitle: current.subtitle,
+      currentRegionDescription: current.description,
+      currentRegionIdentity: current.environmentIdentity,
+      currentRegionStatus: current.status,
+      currentRegionBadgeColor: current.palette.badgeColorCss,
+      unlockedRegionIds: this.regions.getUnlockedIds(),
+      visitedRegionIds: this.regions.getVisitedIds(),
+      discoveredPointIds: this.exploration.getDiscoveredIds(),
+      totalDiscoverablePoints,
+      currentRegionPoints,
+      connections,
+      allRegions,
+      nearbyInteractable: this.nearbyInteractable ? { ...this.nearbyInteractable } : null,
+      saveBlockedByFutureVersion: this.saveBlockedByFutureVersion,
+    };
+  }
+}

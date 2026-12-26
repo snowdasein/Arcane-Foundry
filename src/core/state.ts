@@ -2,6 +2,7 @@ import type { BossHudSnapshot, BossId } from '../bosses/BossTypes';
 import type { CombatDamageElement, DefensePresetId } from '../combat/DamageTypes';
 import type { EnemyInspectionSnapshot } from '../enemies/EnemyTypes';
 import type { ProgressionSnapshot } from '../progression/ProgressionTypes';
+import type { WorldSnapshot } from '../world-exploration/WorldTypes';
 
 export type GameState = 'loading' | 'title' | 'playing' | 'paused' | 'error';
 
@@ -54,4 +55,7 @@ export interface EngineSnapshot {
   activeArena: 'sanctum' | BossId;
   bossHud: BossHudSnapshot;
   progression: ProgressionSnapshot;
+  world: WorldSnapshot;
+  worldToast: { text: string; kind: 'discovery' | 'transition' | 'locked' | 'unlock' } | null;
+  worldTransitionActive: boolean;
 }

@@ -91,6 +91,17 @@ import {
   createTrainingTargetsVisuals,
   type TrainingTargetsHandle,
 } from '../world/TrainingTargets';
+import {
+  createRegionInteractables,
+  createRegionWorld,
+  type RegionInteractablesHandle,
+  type RegionWorldHandle,
+} from '../world/RegionWorldRenderer';
+import {
+  REGION_DEFINITIONS,
+  WorldManager,
+  type RegionId,
+} from '../world-exploration';
 
 interface EngineEventMap {
   snapshot: EngineSnapshot;
@@ -121,14 +132,19 @@ export class GameEngine {
   });
   public readonly bossManager = new BossEncounterManager();
   public readonly progression = new ProgressionManager({ persistDebounceMs: 400 });
+  public readonly worldManager = new WorldManager({ persistDebounceMs: 400 });
 
   private renderer: THREE.WebGLRenderer | null = null;
   private scene: THREE.Scene | null = null;
   private keyLight: THREE.DirectionalLight | null = null;
+  private hemiLight: THREE.HemisphereLight | null = null;
+  private rimLight: THREE.DirectionalLight | null = null;
   private cameraController: CameraController | null = null;
   private viewModel: FirstPersonViewModelHandle | null = null;
   private textures: ProceduralTextureBundle | null = null;
   private world: SanctumWorldHandle | null = null;
+  private regionWorld: RegionWorldHandle | null = null;
+  private regionInteractables: RegionInteractablesHandle | null = null;
   private bossArenaWorld: BossArenaWorldHandle | null = null;
   private player: PlayerAvatarHandle | null = null;
   private motes: ArcaneMotesHandle | null = null;
@@ -147,9 +163,17 @@ export class GameEngine {
   private unsubEnemyEvents: (() => void) | null = null;
   private unsubBossEvents: (() => void) | null = null;
   private unsubProgressionEvents: (() => void) | null = null;
+  private unsubWorldEvents: (() => void) | null = null;
   private activeArena: 'sanctum' | BossId = 'sanctum';
   private activeColliders: readonly ArenaCollider[] = ARENA_COLLIDERS;
   private activeMovementConfig: PlayerMovementConfig = { ...DEFAULT_PLAYER_MOVEMENT_CONFIG };
+  private worldToast: { text: string; kind: 'discovery' | 'transition' | 'locked' | 'unlock' } | null = null;
+  private worldToastTimer = 0;
+  private worldTransitionTimer = 0;
+  private lastReportedRegionKey = '';
+  private readonly regionAccentMap: Record<string, number> = Object.fromEntries(
+    REGION_DEFINITIONS.map((r) => [r.id, r.palette.accentHex]),
+  );
   private progressionMoveSpeedMult = 1;
   private baseDefensePreset: DefensePresetId = 'balanced';
   private encounterClearRunCounter = 0;
@@ -265,10 +289,12 @@ export class GameEngine {
     this.handleVisibilityBound = () => {
       this.clearAllInputs();
       this.progression.flushPendingPersistence();
+      this.worldManager.flushPendingPersistence();
       this.lastTimestampMs = performance.now();
     };
     this.handlePageHideBound = () => {
       this.progression.flushPendingPersistence();
+      this.worldManager.flushPendingPersistence();
     };
     this.handleBlurBound = () => {
       this.clearAllInputs();
@@ -297,6 +323,7 @@ export class GameEngine {
     this.loadCustomSpellsIntoRegistry();
     this.registerUnlockedSpellsIntoRegistry();
     this.applyProgressionDerivedStats(true);
+    this.syncWorldUnlockContext();
     this.init(Boolean(options?.autostart));
   }
 
@@ -340,6 +367,9 @@ export class GameEngine {
       activeArena: this.activeArena,
       bossHud: this.bossManager.getHudSnapshot(),
       progression: this.progression.getSnapshot(),
+      world: this.worldManager.getSnapshot(),
+      worldToast: this.worldToast,
+      worldTransitionActive: this.worldTransitionTimer > 0,
     };
   }
 
@@ -991,6 +1021,211 @@ export class GameEngine {
     this.emitSnapshot();
   }
 
+  // ---- Phase 10 Stage 1 World Exploration Controls ----
+
+  private syncWorldUnlockContext(): void {
+    const snap = this.progression.getSnapshot();
+    const elementMasteryLevels: Partial<Record<ElementId, number>> = {};
+    for (let i = 0; i < snap.elementMastery.length; i++) {
+      const m = snap.elementMastery[i];
+      elementMasteryLevels[m.element] = m.level;
+    }
+    this.worldManager.syncUnlockContext({
+      playerLevel: snap.level,
+      defeatedBossIds: new Set(snap.firstDefeatBossIds),
+      elementMasteryLevels,
+    });
+  }
+
+  private pushWorldToast(
+    text: string,
+    kind: 'discovery' | 'transition' | 'locked' | 'unlock',
+    durationSeconds = 2.6,
+  ): void {
+    this.worldToast = { text, kind };
+    this.worldToastTimer = durationSeconds;
+    this.emitSnapshot();
+  }
+
+  private rebuildRegionInteractables(): void {
+    if (!this.scene) return;
+    if (this.regionInteractables) {
+      this.regionInteractables.dispose();
+      this.regionInteractables = null;
+    }
+    if (this.activeArena !== 'sanctum') return;
+    const region = this.worldManager.getCurrentRegion();
+    const items = this.worldManager.getActiveInteractables(region.id);
+    this.regionInteractables = createRegionInteractables(region, items, this.regionAccentMap);
+    this.scene.add(this.regionInteractables.group);
+  }
+
+  private applyRegionEnvironment(
+    regionId: RegionId,
+    snapPlayer = false,
+    spawnOverride?: { x: number; y: number; z: number },
+    yawOverride?: number,
+  ): void {
+    if (!this.scene || !this.textures) return;
+    const region = this.worldManager.regions.get(regionId);
+    if (!region) return;
+
+    // Cleanly dispose any previous foundational region geometry before creating new
+    if (this.regionWorld) {
+      this.regionWorld.dispose();
+      this.regionWorld = null;
+    }
+
+    const isSanctum = region.landmarkStyle === 'sanctum';
+    if (isSanctum) {
+      if (this.world) this.world.group.visible = true;
+      if (this.trainingTargets) this.trainingTargets.group.visible = true;
+      for (const d of this.trainingDummyTargets) {
+        if (!this.magicCore.getTarget(d.id)) {
+          this.magicCore.registerTarget(d);
+        }
+      }
+    } else {
+      if (this.world) this.world.group.visible = false;
+      if (this.trainingTargets) this.trainingTargets.group.visible = false;
+      for (const d of this.trainingDummyTargets) {
+        this.magicCore.unregisterTarget(d.id);
+      }
+      this.enemySpawns.clearAll(this.magicCore);
+      this.regionWorld = createRegionWorld(this.textures, region);
+      this.scene.add(this.regionWorld.group);
+    }
+
+    // Apply region sky fog & lighting palette
+    const { lighting } = region;
+    this.scene.background = new THREE.Color(lighting.fogHex);
+    this.scene.fog = new THREE.FogExp2(lighting.fogHex, lighting.fogDensity);
+    if (this.keyLight) {
+      this.keyLight.color.setHex(lighting.keyLightHex);
+      this.keyLight.intensity = lighting.keyLightIntensity;
+    }
+    if (this.hemiLight) {
+      this.hemiLight.color.setHex(lighting.hemiSkyHex);
+      this.hemiLight.groundColor.setHex(lighting.hemiGroundHex);
+      this.hemiLight.intensity = lighting.hemiIntensity;
+    }
+    if (this.rimLight) {
+      this.rimLight.color.setHex(lighting.rimLightHex);
+      this.rimLight.intensity = lighting.rimLightIntensity;
+    }
+
+    this.activeColliders = region.colliders;
+    this.activeMovementConfig = {
+      ...DEFAULT_PLAYER_MOVEMENT_CONFIG,
+      arenaRadius: region.arenaRadius,
+    };
+    this.magicCore.setColliders(region.colliders);
+    this.cameraController?.setColliders(region.colliders);
+    this.magicCore.projectiles.clear();
+    this.magicCore.runtime.clear();
+    this.rebuildRegionInteractables();
+
+    if (snapPlayer) {
+      const sp = spawnOverride ?? region.defaultSpawn;
+      const yaw = yawOverride ?? region.defaultYaw;
+      this.playerState.position.x = sp.x;
+      this.playerState.position.y = sp.y;
+      this.playerState.position.z = sp.z;
+      this.playerState.velocity.x = 0;
+      this.playerState.velocity.y = 0;
+      this.playerState.velocity.z = 0;
+      this.playerState.rotationY = yaw;
+      this.playerTarget.position.x = sp.x;
+      this.playerTarget.position.y = sp.y;
+      this.playerTarget.position.z = sp.z;
+      this.cameraController?.setDeadState(this.playerCombat.death.isDead());
+      this.cameraController?.snapToPlayer(this.playerState.position, yaw);
+    }
+
+    this.syncDebugAttributes();
+    this.emitSnapshot();
+  }
+
+  travelToRegion(regionId: RegionId, connectionId?: string): boolean {
+    if (this.state !== 'playing' && this.state !== 'paused') return false;
+    this.syncWorldUnlockContext();
+    const res = this.worldManager.transitionToRegion(regionId, connectionId);
+    if (!res.ok) {
+      this.audio.playUiTick(240);
+      this.pushWorldToast(res.reason ?? 'Region is locked.', 'locked', 2.8);
+      return false;
+    }
+    if (this.activeArena !== 'sanctum') {
+      this.bossManager.clearActive(this.magicCore);
+      if (this.bossArenaWorld) {
+        this.bossArenaWorld.dispose();
+        this.bossArenaWorld = null;
+      }
+      this.activeArena = 'sanctum';
+    }
+    if (res.alreadyInRegion) {
+      this.emitSnapshot();
+      return true;
+    }
+    this.worldTransitionTimer = 0.45;
+    this.applyRegionEnvironment(res.toRegionId, true, res.spawn, res.yaw);
+    const dest = this.worldManager.regions.get(res.toRegionId);
+    this.audio.playStartChime();
+    this.pushWorldToast(`Entered ${dest?.displayName ?? res.toRegionId}`, 'transition', 2.3);
+    return true;
+  }
+
+  interactWithNearby(): boolean {
+    if (
+      this.state !== 'playing' ||
+      this.forgeOpen ||
+      this.playerCombat.death.isDead() ||
+      this.activeArena !== 'sanctum'
+    ) {
+      return false;
+    }
+    const yaw = this.cameraController ? this.cameraController.getYaw() : 0;
+    const fx = -Math.sin(yaw);
+    const fz = -Math.cos(yaw);
+    const result = this.worldManager.interactNearest(this.playerState.position, fx, fz);
+    if (!result) return false;
+
+    if (!result.ok) {
+      this.audio.playUiTick(240);
+      this.pushWorldToast(result.message, 'locked', 2.8);
+      return false;
+    }
+    if (result.transition && !result.transition.alreadyInRegion) {
+      this.worldTransitionTimer = 0.45;
+      this.applyRegionEnvironment(
+        result.transition.toRegionId,
+        true,
+        result.transition.spawn,
+        result.transition.yaw,
+      );
+      this.audio.playStartChime();
+      this.pushWorldToast(result.message, 'transition', 2.3);
+      return true;
+    }
+    if (result.discovery) {
+      this.rebuildRegionInteractables();
+      if (result.discovery.newlyDiscovered) {
+        this.audio.playStartChime();
+        const extraUnlock = result.discovery.newlyUnlockedRegions.length > 0
+          ? ` · Unlocked ${result.discovery.newlyUnlockedRegions
+              .map((id) => this.worldManager.regions.get(id)?.displayName ?? id)
+              .join(', ')}`
+          : '';
+        this.pushWorldToast(`${result.message}${extraUnlock}`, 'discovery', 3.0);
+      } else {
+        this.audio.playUiTick(520);
+        this.pushWorldToast(result.message, 'discovery', 1.8);
+      }
+      return true;
+    }
+    return true;
+  }
+
   // ---- Phase 8 Boss Arena & Encounter Controls ----
 
   startBossEncounter(bossId: BossId): void {
@@ -998,7 +1233,7 @@ export class GameEngine {
     const cfg = BOSS_CONFIGS[bossId];
     const arena = cfg.arena;
 
-    // Clear courtyard enemies and training dummies while inside dedicated boss arena
+    // Clear courtyard enemies, training dummies, and temporary region meshes while inside boss arena
     this.enemySpawns.clearAll(this.magicCore);
     for (const d of this.trainingDummyTargets) {
       this.magicCore.unregisterTarget(d.id);
@@ -1007,6 +1242,15 @@ export class GameEngine {
     this.magicCore.runtime.clear();
     this.magicCore.cooldowns.clear();
     this.magicCore.mana.reset();
+
+    if (this.regionWorld) {
+      this.regionWorld.dispose();
+      this.regionWorld = null;
+    }
+    if (this.regionInteractables) {
+      this.regionInteractables.dispose();
+      this.regionInteractables = null;
+    }
 
     // Swap arena world geometry & dispose previous boss arena cleanly
     if (this.bossArenaWorld) {
@@ -1028,6 +1272,7 @@ export class GameEngine {
       arenaRadius: arena.radius,
     };
     this.magicCore.setColliders(arena.colliders);
+    this.cameraController?.setColliders(arena.colliders);
 
     // Ensure living/healthy player at arena spawn facing boss (-Z)
     this.playerCombat.respawnPlayer(
@@ -1064,34 +1309,13 @@ export class GameEngine {
       this.bossArenaWorld.dispose();
       this.bossArenaWorld = null;
     }
-    if (this.world) this.world.group.visible = true;
-    if (this.trainingTargets) this.trainingTargets.group.visible = true;
-    if (this.scene) {
-      this.scene.background = new THREE.Color(DEFAULT_ENGINE_CONFIG.fogColorHex);
-      this.scene.fog = new THREE.FogExp2(
-        DEFAULT_ENGINE_CONFIG.fogColorHex,
-        DEFAULT_ENGINE_CONFIG.fogDensity,
-      );
-    }
-
     this.activeArena = 'sanctum';
-    this.activeColliders = ARENA_COLLIDERS;
-    this.activeMovementConfig = {
-      ...DEFAULT_PLAYER_MOVEMENT_CONFIG,
-      arenaRadius: ARENA_PLAYABLE_RADIUS,
-    };
-    this.magicCore.setColliders(ARENA_COLLIDERS);
-    this.magicCore.projectiles.clear();
-    this.magicCore.runtime.clear();
-    for (const d of this.trainingDummyTargets) {
-      this.magicCore.registerTarget(d);
-    }
+    const currentRegionId = this.worldManager.getCurrentRegionId();
+    this.syncWorldUnlockContext();
+    this.applyRegionEnvironment(currentRegionId, true);
     this.magicCore.resetTargets();
-
-    resetPlayerState(this.playerState);
     this.playerCombat.syncToTargetEntity(this.playerTarget);
     this.cameraController?.setDeadState(false);
-    this.cameraController?.snapToPlayer(this.playerState.position);
     this.audio.playUiTick(460);
     this.syncDebugAttributes();
     this.emitSnapshot();
@@ -1207,6 +1431,7 @@ export class GameEngine {
     this.clearAllInputs();
     this.exitPointerLock();
     this.progression.flushPendingPersistence();
+    this.worldManager.flushPendingPersistence();
     this.audio.playUiTick(390);
     this.setState(transitionState(this.state, 'paused'));
   }
@@ -1287,6 +1512,10 @@ export class GameEngine {
     if ((code === 'KeyE' || code === 'KeyF') && !event.repeat) {
       event.preventDefault();
       this.setCastInput(true);
+    }
+    if (code === 'KeyG' && !event.repeat) {
+      event.preventDefault();
+      this.interactWithNearby();
     }
     if (code.startsWith('Digit') && !event.repeat) {
       const idx = Number(code.replace('Digit', '')) - 1;
@@ -1420,6 +1649,13 @@ export class GameEngine {
       body.dataset.bossScore = String(bossSnap.totalBossScore);
       body.dataset.bossDefeated = String(bossSnap.defeatedCount);
     }
+    const regionKey = `${this.worldManager.getCurrentRegionId()}|${this.worldManager.exploration.getDiscoveredIds().length}|${this.worldManager.regions.getVisitedIds().length}|${this.worldManager.regions.getUnlockedIds().length}`;
+    if (this.lastReportedRegionKey !== regionKey) {
+      this.lastReportedRegionKey = regionKey;
+      body.dataset.currentRegion = this.worldManager.getCurrentRegionId();
+      body.dataset.discoveredPoints = String(this.worldManager.exploration.getDiscoveredIds().length);
+      body.dataset.visitedRegions = String(this.worldManager.regions.getVisitedIds().length);
+    }
     body.dataset.pointerLocked = String(this.pointerLocked);
   }
 
@@ -1510,6 +1746,7 @@ export class GameEngine {
       const hemiLight = new THREE.HemisphereLight(0xaecff2, 0x5c5344, 0.62);
       hemiLight.position.set(0, 32, 0);
       scene.add(hemiLight);
+      this.hemiLight = hemiLight;
 
       const keyLight = new THREE.DirectionalLight(0xffe6c2, 1.95);
       keyLight.position.set(-10, 18, 9);
@@ -1528,6 +1765,7 @@ export class GameEngine {
       const rimLight = new THREE.DirectionalLight(0x88b8e0, 0.58);
       rimLight.position.set(9, 7, -14);
       scene.add(rimLight);
+      this.rimLight = rimLight;
 
       // Procedural textures, Sanctum Courtyard world, Player mage avatar, and arcane motes
       const maxAniso = renderer.capabilities.getMaxAnisotropy();
@@ -1658,11 +1896,23 @@ export class GameEngine {
           this.registerUnlockedSpellsIntoRegistry();
         } else if (ev.type === 'level_up') {
           this.applyProgressionDerivedStats(true);
+          this.syncWorldUnlockContext();
+          this.rebuildRegionInteractables();
           this.hitFeedbackLabelText = `LEVEL ${ev.newLevel}!`;
           this.hitFeedbackLabelTimer = 2.0;
           this.audio.playStartChime();
         } else if (ev.type === 'elemental_mastery_up') {
           this.applyProgressionDerivedStats(true);
+          this.syncWorldUnlockContext();
+          this.rebuildRegionInteractables();
+        }
+      });
+
+      this.unsubWorldEvents?.();
+      this.unsubWorldEvents = this.worldManager.onEvent((ev) => {
+        if (ev.type === 'region_unlocked') {
+          this.rebuildRegionInteractables();
+          this.pushWorldToast(`Region Unlocked: ${ev.name}`, 'unlock', 3.0);
         }
       });
 
@@ -1698,6 +1948,8 @@ export class GameEngine {
         if (ev.type === 'reward_granted' && ev.reward) {
           this.progression.processBossDefeat(ev.reward);
           this.registerUnlockedSpellsIntoRegistry();
+          this.syncWorldUnlockContext();
+          this.rebuildRegionInteractables();
           this.emitSnapshot();
         } else if (ev.type === 'boss_phase_transition_started') {
           this.hitFeedbackLabelText = `PHASE ${ev.phase}: ${(ev.label ?? '').toUpperCase()}`;
@@ -1865,8 +2117,13 @@ export class GameEngine {
         this.resizeObserver.observe(this.container);
       }
 
+      // Apply hydrated exploration region environment & interactables (preserves saved region on reload)
+      this.applyRegionEnvironment(this.worldManager.getCurrentRegionId(), autostart);
+
       // Draw first frame immediately before revealing title/playing screen
       this.world.update(0);
+      this.regionWorld?.update(0);
+      this.regionInteractables?.update(0, null);
       this.player.root.visible = !autostart;
       this.player.update(0, this.playerState, FIXED_TIMESTEP_SECONDS);
       this.motes.update(0);
@@ -1963,7 +2220,15 @@ export class GameEngine {
     if (this.state !== 'paused') {
       this.elapsedSeconds += dt;
       if (this.activeArena === 'sanctum') {
-        this.world?.update(this.elapsedSeconds);
+        if (this.regionWorld) {
+          this.regionWorld.update(this.elapsedSeconds);
+        } else {
+          this.world?.update(this.elapsedSeconds);
+        }
+        this.regionInteractables?.update(
+          this.elapsedSeconds,
+          this.worldManager.getNearbyInteractable()?.id ?? null,
+        );
       } else {
         this.bossArenaWorld?.update(this.elapsedSeconds);
       }
@@ -2057,6 +2322,31 @@ export class GameEngine {
         this.healFlashAlpha = Math.max(0, this.healFlashAlpha - dt * 1.9);
         this.directionArcAlpha = Math.max(0, this.directionArcAlpha - dt * 1.35);
         this.hitFeedbackLabelTimer = Math.max(0, this.hitFeedbackLabelTimer - dt);
+
+        // Update proximity interactables & brief toast/transition state without 60Hz React churn
+        let worldUiDirty = false;
+        if (this.activeArena === 'sanctum' && !this.playerCombat.death.isDead()) {
+          const yaw = cameraController.getYaw();
+          if (this.worldManager.updateNearbyInteractable(this.playerState.position, -Math.sin(yaw), -Math.cos(yaw))) {
+            worldUiDirty = true;
+          }
+        }
+        if (this.worldToastTimer > 0) {
+          this.worldToastTimer = Math.max(0, this.worldToastTimer - dt);
+          if (this.worldToastTimer === 0) {
+            this.worldToast = null;
+            worldUiDirty = true;
+          }
+        }
+        if (this.worldTransitionTimer > 0) {
+          this.worldTransitionTimer = Math.max(0, this.worldTransitionTimer - dt);
+          if (this.worldTransitionTimer === 0) {
+            worldUiDirty = true;
+          }
+        }
+        if (worldUiDirty) {
+          this.emitSnapshot();
+        }
 
         // Throttled ~4Hz inspector refresh while enemies exist (zero 60Hz React churn)
         if (this.enemySpawns.registry.count() > 0 || this.enemySpawns.isEncounterActive()) {
@@ -2204,6 +2494,7 @@ export class GameEngine {
     this.stopLoop();
     this.exitPointerLock();
     this.progression.flushPendingPersistence();
+    this.worldManager.flushPendingPersistence();
     window.removeEventListener('resize', this.handleResizeBound);
     window.removeEventListener('orientationchange', this.handleResizeBound);
     window.removeEventListener('pagehide', this.handlePageHideBound);
@@ -2219,6 +2510,8 @@ export class GameEngine {
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
 
+    this.unsubWorldEvents?.();
+    this.unsubWorldEvents = null;
     this.unsubProgressionEvents?.();
     this.unsubProgressionEvents = null;
     this.unsubBossEvents?.();
@@ -2238,6 +2531,10 @@ export class GameEngine {
     this.bossVisuals = null;
     this.bossArenaWorld?.dispose();
     this.bossArenaWorld = null;
+    this.regionInteractables?.dispose();
+    this.regionInteractables = null;
+    this.regionWorld?.dispose();
+    this.regionWorld = null;
     this.enemyVisuals?.dispose();
     this.enemyVisuals = null;
     this.magicVfx?.dispose();
@@ -2269,6 +2566,8 @@ export class GameEngine {
     }
     this.scene = null;
     this.keyLight = null;
+    this.hemiLight = null;
+    this.rimLight = null;
     this.cameraController = null;
   }
 
@@ -2400,8 +2699,11 @@ export class GameEngine {
       }
     }
 
-    // Project 3D target overlays onto screen space (strictly hidden inside dedicated boss arenas)
-    if (this.activeArena !== 'sanctum') {
+    // Project 3D target overlays onto screen space (strictly hidden outside Sanctum Courtyard)
+    if (
+      this.activeArena !== 'sanctum' ||
+      this.worldManager.getCurrentRegionId() !== 'sanctum_courtyard'
+    ) {
       for (const elSet of Object.values(refs.targetLabels)) {
         if (elSet?.root) elSet.root.style.opacity = '0';
       }

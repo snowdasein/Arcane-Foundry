@@ -2,7 +2,7 @@
 
 Real-time 3D fantasy action game centered on a customizable, player-created magic system. Built for modern web browsers with Android touchscreen devices as the primary target.
 
-## Current State (Phases 1–9 Complete)
+## Current State (Phases 1–9 + Phase 10 Stage 0 & Stage 1 Complete)
 
 - **Phase 1 — Foundation**: React 19 + TypeScript + Vite + Three.js engine isolated outside React reconciliation, Sanctum Courtyard procedural 3D environment, WebGL capability probing & context-lost recovery, quality presets (`Performance`, `Balanced`, `High`), Web Audio synthesizer, and pooled `InstancedMesh` ambient motes.
 - **Phase 2 — Player Controller & Mobile Movement**: Fixed-timestep camera-relative locomotion (WASD, analog virtual joystick, sprint, jump, coyote time, jump buffering, collision resolution) and simultaneous multi-touch pointer-capture controls.
@@ -13,6 +13,8 @@ Real-time 3D fantasy action game centered on a customizable, player-created magi
 - **Phase 7 — Enemy AI, Behavior Architecture & Combat Encounters**: Pure-simulation `src/enemies/` engine with 3 articulated 3D enemy archetypes (`Arcane Stalker`, `Elemental Arcanist`, `Void Warden`), LOS perception, 13-state FSM, pooled projectiles/telegraphs, and world health bars.
 - **Phase 8 — Boss System, Multi-Phase AI & Epic Encounters**: Modular `src/bosses/` engine with 3 distinct multi-phase bosses (**The Ember Tyrant**, **The Abyssal Archon**, **The Void Colossus**), dedicated themed 14.5m arenas (`Ember Crucible`, `Astral Observatory`, `Void Bastion`), 5-phase telegraphed attacks (melee, volley, homing orbs, aimed beam, area danger zones/hazards, jumpable expanding shockwaves), signature counterplay mechanics (`Quench Armor`, `Astral Barrier`, `Void Core Exposure`), top-center `BossHud`, and single-entry reward events.
 - **Phase 9 — Progression, Rewards, Elemental Mastery & Spell Evolution**: Pure-simulation `src/progression/` engine with XP/levels, 5 capped attributes with respec, 15-node branching skill tree across 5 disciplines, independent 9-element mastery from meaningful combat actions, non-destructive archetype Spell Evolution (creating new `SpellDefinition`s without overwriting base spells), duplicate-safe `RewardRegistry` consuming enemy/encounter/boss defeat events, passive & token unlocks, versioned `localStorage` persistence (`arcane_foundry.progression.v1`) with JSON export/import, and the responsive 6-tab `ProgressionMenu`.
+- **Phase 10 Stage 0 — Phase 9 Audit & Hardening**: Damage/mastery attribution tracking (`DamageAttribution.ts`), atomic reward rollback, debounced persistence flush, collision-free evolved spell IDs, and schema migration backup/future-version protection.
+- **Phase 10 Stage 1 — World Exploration Foundation**: Modular `src/world-exploration/` system with 5 distinct regions (**Sanctum Courtyard** explorable hub + foundational **Ember Foundry**, **Frostspire Ridge**, **Sunken Observatory**, **Obsidian Citadel**), seamless interactive region transitions, unique discovery tracking, reusable `InteractionFramework`, isolated `arcane_foundry.world.v1` persistence, tracked 3D resource disposal (`RegionWorldRenderer.ts`), and minimal `ExplorationOverlay`. (NPCs, quests, puzzles, and full region content passes remain planned for Stage 2+.)
 
 ## Quick Start
 
@@ -25,15 +27,15 @@ Open `http://localhost:3000` in your browser. Append `?autostart=1` to skip dire
 
 ## Controls
 
-- **Desktop**: `WASD` / Arrows move · Click canvas for Pointer Lock mouse look (or click-drag) · Left-click / `E` / `F` cast · `1`–`9` select spell · `B` toggle Spell Forge · `K` toggle Progression · `Shift` sprint · `Space` jump · `Esc` close Forge / Progression / pause · `M` mute · `R` reset position & view.
-- **Mobile Touch**: Left analog joystick move · Drag open playfield to look · Tap/hold **Cast** · **Run** · **Jump** · Scroll spell bar · **Forge** button to craft custom spells · **Lv** button to open Progression.
+- **Desktop**: `WASD` / Arrows move · Click canvas for Pointer Lock mouse look (or click-drag) · Left-click / `E` / `F` cast · `G` interact (region gates & landmarks) · `1`–`9` select spell · `B` toggle Spell Forge · `K` toggle Progression · `N` toggle World Regions · `Shift` sprint · `Space` jump · `Esc` close open panels / pause · `M` mute · `R` reset position & view.
+- **Mobile Touch**: Left analog joystick move · Drag open playfield to look · Tap/hold **Cast** · **Run** · **Jump** · Tap proximity prompt to interact · Scroll spell bar · **Forge** button to craft custom spells · **World** button to inspect/travel regions · **Lv** button to open Progression.
 
 ## Scripts
 
 - `npm run dev` — Start the Vite development server on port `3000` (`0.0.0.0`).
 - `npm run build` — Build production static assets into `dist/`.
 - `npm run lint` — Type-check with TypeScript (`tsc --noEmit`).
-- `npm test` — Run all unit and integration tests (`foundation`, `movement`, `magic`, `phase4`, `phase5`, `phase6`, `phase7`, `phase8`, `phase9`, `phase10_stage0`).
+- `npm test` — Run all unit and integration tests (`foundation`, `movement`, `magic`, `phase4`, `phase5`, `phase6`, `phase7`, `phase8`, `phase9`, `phase10_stage0`, `phase10_stage1`).
 
 ## Documentation
 

@@ -14,6 +14,7 @@ import { CombatTestPanel } from './CombatTestPanel';
 import { DeathOverlay } from './DeathOverlay';
 import { EnemyOverlay, type EnemyOverlayDomRefs } from './EnemyOverlay';
 import { ErrorOverlay } from './ErrorOverlay';
+import { ExplorationOverlay } from './ExplorationOverlay';
 import { GameHud } from './GameHud';
 import { LoadingOverlay } from './LoadingOverlay';
 import { MobileControls } from './MobileControls';
@@ -25,6 +26,9 @@ import { TitleOverlay } from './TitleOverlay';
 import { DEFAULT_ATTRIBUTES, MAX_PLAYER_LEVEL, createDefaultElementMasteryMap } from '../progression/ProgressionConfig';
 import { calculateDerivedStats } from '../progression/AttributeCalculator';
 import { ALL_ELEMENTS } from '../progression/ProgressionTypes';
+import { REGION_DEFINITIONS } from '../world-exploration/RegionDefinitions';
+
+const INITIAL_WORLD_REGION = REGION_DEFINITIONS[0];
 
 const INITIAL_SNAPSHOT: EngineSnapshot = {
   state: 'loading',
@@ -128,6 +132,58 @@ const INITIAL_SNAPSHOT: EngineSnapshot = {
       totalShieldAbsorbed: 0,
     },
   },
+  world: {
+    currentRegionId: INITIAL_WORLD_REGION.id,
+    currentRegionName: INITIAL_WORLD_REGION.displayName,
+    currentRegionSubtitle: INITIAL_WORLD_REGION.subtitle,
+    currentRegionDescription: INITIAL_WORLD_REGION.description,
+    currentRegionIdentity: INITIAL_WORLD_REGION.environmentIdentity,
+    currentRegionStatus: INITIAL_WORLD_REGION.status,
+    currentRegionBadgeColor: INITIAL_WORLD_REGION.palette.badgeColorCss,
+    unlockedRegionIds: REGION_DEFINITIONS.filter((r) => r.unlockedByDefault).map((r) => r.id),
+    visitedRegionIds: [INITIAL_WORLD_REGION.id],
+    discoveredPointIds: [],
+    totalDiscoverablePoints: REGION_DEFINITIONS.reduce(
+      (sum, r) => sum + r.explorationPoints.length,
+      0,
+    ),
+    currentRegionPoints: INITIAL_WORLD_REGION.explorationPoints.map((pt) => ({
+      id: pt.id,
+      name: pt.name,
+      description: pt.description,
+      category: pt.category,
+      discovered: false,
+    })),
+    connections: INITIAL_WORLD_REGION.connections.map((conn) => {
+      const target = REGION_DEFINITIONS.find((r) => r.id === conn.targetRegionId);
+      return {
+        id: conn.id,
+        targetRegionId: conn.targetRegionId,
+        targetName: target?.displayName ?? conn.targetRegionId,
+        targetStatus: target?.status ?? 'foundational',
+        label: conn.label,
+        unlocked: Boolean(target?.unlockedByDefault),
+        visited: false,
+        lockReason: target?.unlockedByDefault ? null : target?.unlockRequirement?.label ?? 'Locked',
+        discoveredCount: 0,
+        totalPoints: target?.explorationPoints.length ?? 0,
+      };
+    }),
+    allRegions: REGION_DEFINITIONS.map((r) => ({
+      id: r.id,
+      name: r.displayName,
+      status: r.status,
+      unlocked: r.unlockedByDefault,
+      visited: r.id === INITIAL_WORLD_REGION.id,
+      lockReason: r.unlockedByDefault ? null : r.unlockRequirement?.label ?? 'Locked',
+      discoveredCount: 0,
+      totalPoints: r.explorationPoints.length,
+    })),
+    nearbyInteractable: null,
+    saveBlockedByFutureVersion: false,
+  },
+  worldToast: null,
+  worldTransitionActive: false,
 };
 
 const EMPTY_HUD_REFS: SpellHudDomRefs = {
@@ -167,6 +223,7 @@ export function GamePage() {
   const [controlsOpen, setControlsOpen] = useState(false);
   const [combatTestOpen, setCombatTestOpen] = useState(false);
   const [progressionOpen, setProgressionOpen] = useState(false);
+  const [worldOpen, setWorldOpen] = useState(false);
   const [forgeOpen, setForgeOpen] = useState(false);
   const [lastForgeDraft, setLastForgeDraft] = useState<SpellDefinition | null>(null);
   const [lastForgeEditingId, setLastForgeEditingId] = useState<string | null>(null);
@@ -205,6 +262,7 @@ export function GamePage() {
     setControlsOpen(false);
     setCombatTestOpen(false);
     setProgressionOpen(false);
+    setWorldOpen(false);
     engine.setForgeOpen(true);
     setForgeOpen(true);
   };
@@ -238,6 +296,11 @@ export function GamePage() {
       const key = event.key;
 
       if (key === 'Escape') {
+        if (worldOpen) {
+          event.preventDefault();
+          setWorldOpen(false);
+          return;
+        }
         if (progressionOpen) {
           event.preventDefault();
           setProgressionOpen(false);
@@ -278,7 +341,20 @@ export function GamePage() {
           if (forgeOpen) closeForge();
           setControlsOpen(false);
           setCombatTestOpen(false);
+          setWorldOpen(false);
           setProgressionOpen((prev) => !prev);
+        }
+        return;
+      }
+
+      if (key === 'n' || key === 'N') {
+        if (current.state === 'playing' || current.state === 'paused') {
+          event.preventDefault();
+          if (forgeOpen) closeForge();
+          setControlsOpen(false);
+          setCombatTestOpen(false);
+          setProgressionOpen(false);
+          setWorldOpen((prev) => !prev);
         }
         return;
       }
@@ -320,7 +396,7 @@ export function GamePage() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [forgeOpen, progressionOpen]);
+  }, [forgeOpen, progressionOpen, worldOpen]);
 
   const handleSelectSensitivity = (value: number) => {
     engineRef.current?.setCameraSensitivity(value);
@@ -420,19 +496,29 @@ export function GamePage() {
           forgeOpen={forgeOpen}
           combatTestOpen={combatTestOpen}
           progressionOpen={progressionOpen}
+          worldOpen={worldOpen}
           onToggleControls={() => {
             setCombatTestOpen(false);
             setProgressionOpen(false);
+            setWorldOpen(false);
             setControlsOpen((prev) => !prev);
+          }}
+          onToggleWorld={() => {
+            setControlsOpen(false);
+            setCombatTestOpen(false);
+            setProgressionOpen(false);
+            setWorldOpen((prev) => !prev);
           }}
           onToggleProgression={() => {
             setControlsOpen(false);
             setCombatTestOpen(false);
+            setWorldOpen(false);
             setProgressionOpen((prev) => !prev);
           }}
           onOpenForge={openForge}
           onToggleCombatTest={() => {
             setControlsOpen(false);
+            setWorldOpen(false);
             setCombatTestOpen((prev) => !prev);
           }}
           onSelectSensitivity={handleSelectSensitivity}
@@ -440,6 +526,18 @@ export function GamePage() {
           onToggleMute={() => engineRef.current?.toggleMute()}
           onResetCamera={() => engineRef.current?.restartView()}
           onPause={() => engineRef.current?.pausePlay()}
+        />
+      )}
+
+      {snapshot.state === 'playing' && !forgeOpen && (
+        <ExplorationOverlay
+          snapshot={snapshot}
+          panelOpen={worldOpen}
+          onClosePanel={() => setWorldOpen(false)}
+          onInteract={() => engineRef.current?.interactWithNearby()}
+          onTravelToRegion={(regionId, connectionId) =>
+            engineRef.current?.travelToRegion(regionId, connectionId)
+          }
         />
       )}
 
