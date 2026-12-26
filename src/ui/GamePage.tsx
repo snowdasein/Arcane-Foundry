@@ -23,10 +23,13 @@ import { ProgressionMenu } from './ProgressionMenu';
 import { SpellForgeModal } from './SpellForgeModal';
 import { SpellHud, type SpellHudDomRefs } from './SpellHud';
 import { TitleOverlay } from './TitleOverlay';
+import { DialogueOverlay } from './DialogueOverlay';
+import { QuestPanel } from './QuestPanel';
 import { DEFAULT_ATTRIBUTES, MAX_PLAYER_LEVEL, createDefaultElementMasteryMap } from '../progression/ProgressionConfig';
 import { calculateDerivedStats } from '../progression/AttributeCalculator';
 import { ALL_ELEMENTS } from '../progression/ProgressionTypes';
 import { REGION_DEFINITIONS } from '../world-exploration/RegionDefinitions';
+import { INITIAL_NPC_DEFINITIONS, INITIAL_QUEST_DEFINITIONS } from '../narrative/NpcContent';
 
 const INITIAL_WORLD_REGION = REGION_DEFINITIONS[0];
 
@@ -182,6 +185,45 @@ const INITIAL_SNAPSHOT: EngineSnapshot = {
     nearbyInteractable: null,
     saveBlockedByFutureVersion: false,
   },
+  narrative: {
+    activeRegionNpcs: INITIAL_NPC_DEFINITIONS.map((n) => ({
+      id: n.id,
+      regionId: n.regionId,
+      displayName: n.displayName,
+      title: n.title,
+      position: n.position,
+      yaw: n.yaw,
+      indicator: 'available' as const,
+      visual: n.visual,
+    })),
+    activeDialogue: null,
+    quests: INITIAL_QUEST_DEFINITIONS.map((q) => ({
+      id: q.id,
+      title: q.title,
+      description: q.description,
+      giverNpcId: q.giverNpcId,
+      turnInNpcId: q.turnInNpcId,
+      regionId: q.regionId,
+      state: q.prerequisiteQuestIds?.length ? 'locked' : 'available',
+      objectives: q.objectives.map((o) => ({
+        id: o.id,
+        type: o.type,
+        label: o.label,
+        current: 0,
+        required: o.requiredCount,
+        done: false,
+      })),
+      reward: q.reward,
+      canAccept: !q.prerequisiteQuestIds?.length,
+      canClaim: false,
+    })),
+    activeQuestCount: 0,
+    claimableQuestCount: 0,
+    availableQuestCount: INITIAL_QUEST_DEFINITIONS.filter((q) => !q.prerequisiteQuestIds?.length).length,
+    claimedQuestCount: 0,
+    trackedQuest: null,
+    saveBlockedByFutureVersion: false,
+  },
   worldToast: null,
   worldTransitionActive: false,
 };
@@ -224,6 +266,7 @@ export function GamePage() {
   const [combatTestOpen, setCombatTestOpen] = useState(false);
   const [progressionOpen, setProgressionOpen] = useState(false);
   const [worldOpen, setWorldOpen] = useState(false);
+  const [questsOpen, setQuestsOpen] = useState(false);
   const [forgeOpen, setForgeOpen] = useState(false);
   const [lastForgeDraft, setLastForgeDraft] = useState<SpellDefinition | null>(null);
   const [lastForgeEditingId, setLastForgeEditingId] = useState<string | null>(null);
@@ -263,6 +306,7 @@ export function GamePage() {
     setCombatTestOpen(false);
     setProgressionOpen(false);
     setWorldOpen(false);
+    setQuestsOpen(false);
     engine.setForgeOpen(true);
     setForgeOpen(true);
   };
@@ -296,6 +340,16 @@ export function GamePage() {
       const key = event.key;
 
       if (key === 'Escape') {
+        if (current.narrative.activeDialogue) {
+          event.preventDefault();
+          engine.closeDialogue();
+          return;
+        }
+        if (questsOpen) {
+          event.preventDefault();
+          setQuestsOpen(false);
+          return;
+        }
         if (worldOpen) {
           event.preventDefault();
           setWorldOpen(false);
@@ -342,6 +396,7 @@ export function GamePage() {
           setControlsOpen(false);
           setCombatTestOpen(false);
           setWorldOpen(false);
+          setQuestsOpen(false);
           setProgressionOpen((prev) => !prev);
         }
         return;
@@ -354,12 +409,26 @@ export function GamePage() {
           setControlsOpen(false);
           setCombatTestOpen(false);
           setProgressionOpen(false);
+          setQuestsOpen(false);
           setWorldOpen((prev) => !prev);
         }
         return;
       }
 
-      if (forgeOpen || progressionOpen) return;
+      if (key === 'j' || key === 'J') {
+        if (current.state === 'playing' || current.state === 'paused') {
+          event.preventDefault();
+          if (forgeOpen) closeForge();
+          setControlsOpen(false);
+          setCombatTestOpen(false);
+          setProgressionOpen(false);
+          setWorldOpen(false);
+          setQuestsOpen((prev) => !prev);
+        }
+        return;
+      }
+
+      if (forgeOpen || progressionOpen || Boolean(current.narrative.activeDialogue)) return;
 
       if (key === 'p' || key === 'P') {
         if (current.state === 'playing' || current.state === 'paused') {
@@ -396,7 +465,7 @@ export function GamePage() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [forgeOpen, progressionOpen, worldOpen]);
+  }, [forgeOpen, progressionOpen, worldOpen, questsOpen]);
 
   const handleSelectSensitivity = (value: number) => {
     engineRef.current?.setCameraSensitivity(value);
@@ -445,7 +514,11 @@ export function GamePage() {
         <TitleOverlay onStart={() => engineRef.current?.startPlay()} />
       )}
 
-      {snapshot.state === 'playing' && !forgeOpen && !progressionOpen && !snapshot.playerDead && (
+      {snapshot.state === 'playing' &&
+        !forgeOpen &&
+        !progressionOpen &&
+        !snapshot.playerDead &&
+        snapshot.narrative.activeDialogue === null && (
         <MobileControls
           onMove={(x, y) => engineRef.current?.setTouchMove(x, y)}
           onSprintChange={(sprinting) => engineRef.current?.setTouchSprint(sprinting)}
@@ -497,28 +570,40 @@ export function GamePage() {
           combatTestOpen={combatTestOpen}
           progressionOpen={progressionOpen}
           worldOpen={worldOpen}
+          questsOpen={questsOpen}
           onToggleControls={() => {
             setCombatTestOpen(false);
             setProgressionOpen(false);
             setWorldOpen(false);
+            setQuestsOpen(false);
             setControlsOpen((prev) => !prev);
           }}
           onToggleWorld={() => {
             setControlsOpen(false);
             setCombatTestOpen(false);
             setProgressionOpen(false);
+            setQuestsOpen(false);
             setWorldOpen((prev) => !prev);
+          }}
+          onToggleQuests={() => {
+            setControlsOpen(false);
+            setCombatTestOpen(false);
+            setProgressionOpen(false);
+            setWorldOpen(false);
+            setQuestsOpen((prev) => !prev);
           }}
           onToggleProgression={() => {
             setControlsOpen(false);
             setCombatTestOpen(false);
             setWorldOpen(false);
+            setQuestsOpen(false);
             setProgressionOpen((prev) => !prev);
           }}
           onOpenForge={openForge}
           onToggleCombatTest={() => {
             setControlsOpen(false);
             setWorldOpen(false);
+            setQuestsOpen(false);
             setCombatTestOpen((prev) => !prev);
           }}
           onSelectSensitivity={handleSelectSensitivity}
@@ -538,6 +623,42 @@ export function GamePage() {
           onTravelToRegion={(regionId, connectionId) =>
             engineRef.current?.travelToRegion(regionId, connectionId)
           }
+        />
+      )}
+
+      {snapshot.state === 'playing' && !forgeOpen && (
+        <QuestPanel
+          narrative={snapshot.narrative}
+          panelOpen={questsOpen}
+          showTracker={
+            !worldOpen &&
+            !progressionOpen &&
+            !combatTestOpen &&
+            !controlsOpen &&
+            !snapshot.playerDead &&
+            snapshot.narrative.activeDialogue === null
+          }
+          onOpenPanel={() => {
+            setControlsOpen(false);
+            setCombatTestOpen(false);
+            setProgressionOpen(false);
+            setWorldOpen(false);
+            setQuestsOpen(true);
+          }}
+          onClosePanel={() => setQuestsOpen(false)}
+          onAcceptQuest={(questId) => engineRef.current?.acceptQuest(questId)}
+          onClaimReward={(questId) => engineRef.current?.claimQuestReward(questId)}
+        />
+      )}
+
+      {snapshot.state === 'playing' &&
+        !forgeOpen &&
+        !snapshot.playerDead &&
+        snapshot.narrative.activeDialogue !== null && (
+        <DialogueOverlay
+          dialogue={snapshot.narrative.activeDialogue}
+          onSelectChoice={(choiceId) => engineRef.current?.selectDialogueChoice(choiceId)}
+          onClose={() => engineRef.current?.closeDialogue()}
         />
       )}
 

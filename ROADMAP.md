@@ -118,9 +118,31 @@
 - **Tests**: Added `src/tests/phase10_stage1_2.test.ts` (14 tests covering T1–T6 transitions, S1–S8 spawn bounds/registration/authored-content checks, and I1–I7 direct stale/cross-region/locked/unknown/forged/re-entrant interactions). Total suite: `npm test` **144/144 passed** (exit 0), `npm run lint` (`tsc --noEmit` only, no ESLint) **0 errors** (exit 0), `npm run build` (`vite build`) **succeeded** (exit 0).
 - **Limitations**: No `.git` metadata inside the workspace container; physical Android browser and live desktop browser interactive walkthroughs were not executed in this environment.
 
-## Phase 10 / Stage 2+ — World Content Expansion (Planned)
+## Phase 10 / Stage 2 — NPCs, Dialogue & Quest System Foundation (Completed)
+
+- **Pure-simulation `src/narrative/` subsystem** (zero DOM, zero Three.js):
+  - `NarrativeTypes.ts` — typed schemas for NPCs, dialogue trees/choices/actions, quests/objectives/rewards, contexts, events, snapshots, and versioned storage.
+  - `NpcManager.ts` — unique ID, finite position/yaw/radius, and `RegionManager.isWithinArenaBounds()` validation, availability gating, active-region filtering, and `InteractableInstance` projection (`kind: 'npc'`).
+  - `DialogueManager.ts` — tree/node/choice validation, `hasCycles()` detection, read-only `entryRoutes` opening (speaking never auto-accepts quests or grants rewards), condition-gated choices, `processingChoice` re-entrancy lock, and `MAX_NODES_PER_SESSION = 64` cycle guard.
+  - `QuestManager.ts` — explicit state machine (`locked` → `available` → `active` → `completed` → `claimed`), prerequisite unlock evaluation (prerequisite must be `claimed`), objective types (`discover_point`, `interact_npc`, `interact_world`, `defeat_enemy`, `defeat_boss`), acceptance reconciliation of already-discovered landmarks, re-entrancy locking, and idempotent reward claiming delegating to `ProgressionManager.grantReward({ rewardId: 'quest_reward:' + questId, sourceType: 'objective', repeatable: false, ... })` (stays `completed` on reward failure so players can retry).
+  - `NarrativeStorage.ts` — isolated versioned `localStorage` persistence (`arcane_foundry.narrative.v1`, `NARRATIVE_SCHEMA_VERSION = 1`), `.backup` before migration, non-destructive future-version rejection, JSON/ID/count sanitization, plus `MemoryNarrativeStorage`. Dialogue UI open state is never persisted.
+  - `NarrativeManager.ts` — coordinator owning NPCs, dialogues, quests, and storage; enforces active-region NPC checks, routes fresh quest state into dialogue entry after `interact_npc`, closes active dialogue cleanly on region change, deduplicates unchanged saves, and retains dirty state on write failure.
+- **Initial playable slice (`NpcContent.ts`) — Sanctum Courtyard only**:
+  - **Archivist Lyra** (`npc_archivist_lyra`, *Keeper of the Hearth Ledger*, position `{ x: 2.4, y: 0, z: 1.1 }`, `interactRadius: 2.8`, dialogue `dlg_archivist_lyra`).
+  - **Quest 1 — *Survey the Sanctum*** (`quest_courtyard_survey`, explicit accept): discover `sanctum_obelisk` and `sanctum_west_brazier` (`65 XP · +1 Skill Pt · +15 Arcane Mastery`).
+  - **Quest 2 — *Seal the Survey Ledger*** (`quest_sanctum_attunement`, requires Q1 `claimed`, explicit accept): discover `sanctum_east_archive` and report back to `npc_archivist_lyra` (`95 XP · +1 Unlock Token · +25 Arcane Mastery`).
+- **World, Engine, Renderer & UI integration**:
+  - Added `WorldManager.setExternalInteractablesProvider()` so NPCs route through the existing `InteractionFramework`, `interactWith()`, and `interactNearest()`.
+  - Procedural `src/world/NpcRenderer.ts` with quest-status beacon diamond, ground halo, and idempotent disposal that never touches shared `ProceduralTextureBundle` textures.
+  - Compact `src/ui/DialogueOverlay.tsx` (solid `rgba`, zero `backdrop-filter`, `>= 44px` tap targets, rapid-click busy guard) and `src/ui/QuestPanel.tsx` (non-obstructive tracked-quest strip + collapsible drawer), plus HUD **Quests** button with subtle dot badge and `J`/`Esc` keyboard bindings in `GamePage.tsx`.
+  - `GameEngine.ts` pauses movement/look/cast and hides `MobileControls` while dialogue is open, flushes narrative persistence on pause/`visibilitychange`/`pagehide`/`teardown`, and cleanly closes dialogue on region change, boss arena entry, death, and return to title.
+- **Adding future NPCs, dialogues & quests**: Add entries to `NpcContent.ts` (or register via `NarrativeManager.registerNpc()`); `NarrativeManager.validateContent(worldManager.regions)` verifies region bounds, dialogue references, prerequisite IDs, and exploration point targets.
+- **Tests & validation**: Added `src/tests/phase10_stage2.test.ts` (14 tests). Total suite: `npm test` **158/158 passed** (exit 0), `npm run lint` (`tsc --noEmit` only, no ESLint) **0 errors** (exit 0), `npm run build` (`vite build`) **succeeded** (exit 0).
+- **Limitations**: No `.git` metadata inside the workspace container; live desktop browser and physical Android touchscreen walkthroughs were not executed in this environment.
+
+## Phase 10 / Stage 3+ — World Content Expansion (Planned)
 
 - Full region detail passes for Ember Foundry, Frostspire Ridge, Sunken Observatory, and Obsidian Citadel (currently foundational environments).
-- NPCs, dialogue, quests, puzzles, mechanisms, dungeons, and encounter chains built on top of `InteractionFramework` and `ExplorationTracker`.
+- Expanded NPC casts, puzzles, mechanisms, dungeons, and encounter chains built on top of `InteractionFramework`, `ExplorationTracker`, and `src/narrative/`.
 - Victory summary screen, repeatable mastery challenges, and unlockable arena modifiers.
 - Multiplayer and cloud account synchronization remain explicitly deferred until the single-player game loop is complete.

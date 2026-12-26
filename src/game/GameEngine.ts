@@ -102,6 +102,13 @@ import {
   WorldManager,
   type RegionId,
 } from '../world-exploration';
+import {
+  NarrativeManager,
+  type DialogueChoiceId,
+  type NarrativeContext,
+  type QuestId,
+} from '../narrative';
+import { createRegionNpcs, type RegionNpcsHandle } from '../world/NpcRenderer';
 
 interface EngineEventMap {
   snapshot: EngineSnapshot;
@@ -133,6 +140,7 @@ export class GameEngine {
   public readonly bossManager = new BossEncounterManager();
   public readonly progression = new ProgressionManager({ persistDebounceMs: 400 });
   public readonly worldManager = new WorldManager({ persistDebounceMs: 400 });
+  public readonly narrative = new NarrativeManager({ persistDebounceMs: 400 });
 
   private renderer: THREE.WebGLRenderer | null = null;
   private scene: THREE.Scene | null = null;
@@ -145,6 +153,7 @@ export class GameEngine {
   private world: SanctumWorldHandle | null = null;
   private regionWorld: RegionWorldHandle | null = null;
   private regionInteractables: RegionInteractablesHandle | null = null;
+  private regionNpcs: RegionNpcsHandle | null = null;
   private bossArenaWorld: BossArenaWorldHandle | null = null;
   private player: PlayerAvatarHandle | null = null;
   private motes: ArcaneMotesHandle | null = null;
@@ -164,6 +173,7 @@ export class GameEngine {
   private unsubBossEvents: (() => void) | null = null;
   private unsubProgressionEvents: (() => void) | null = null;
   private unsubWorldEvents: (() => void) | null = null;
+  private unsubNarrativeEvents: (() => void) | null = null;
   private activeArena: 'sanctum' | BossId = 'sanctum';
   private activeColliders: readonly ArenaCollider[] = ARENA_COLLIDERS;
   private activeMovementConfig: PlayerMovementConfig = { ...DEFAULT_PLAYER_MOVEMENT_CONFIG };
@@ -290,11 +300,13 @@ export class GameEngine {
       this.clearAllInputs();
       this.progression.flushPendingPersistence();
       this.worldManager.flushPendingPersistence();
+      this.narrative.flushPendingPersistence();
       this.lastTimestampMs = performance.now();
     };
     this.handlePageHideBound = () => {
       this.progression.flushPendingPersistence();
       this.worldManager.flushPendingPersistence();
+      this.narrative.flushPendingPersistence();
     };
     this.handleBlurBound = () => {
       this.clearAllInputs();
@@ -368,6 +380,7 @@ export class GameEngine {
       bossHud: this.bossManager.getHudSnapshot(),
       progression: this.progression.getSnapshot(),
       world: this.worldManager.getSnapshot(),
+      narrative: this.narrative.getSnapshot(this.getNarrativeContext()),
       worldToast: this.worldToast,
       worldTransitionActive: this.worldTransitionTimer > 0,
     };
@@ -711,12 +724,26 @@ export class GameEngine {
   }
 
   private onPointerLockMouseMove(event: MouseEvent): void {
-    if (!this.pointerLocked || this.state !== 'playing' || this.forgeOpen) return;
+    if (
+      !this.pointerLocked ||
+      this.state !== 'playing' ||
+      this.forgeOpen ||
+      this.narrative.dialogues.isOpen()
+    ) {
+      return;
+    }
     this.cameraController?.applyLookDelta(event.movementX, event.movementY);
   }
 
   private onPointerLockMouseDown(event: MouseEvent): void {
-    if (!this.pointerLocked || this.state !== 'playing' || this.forgeOpen) return;
+    if (
+      !this.pointerLocked ||
+      this.state !== 'playing' ||
+      this.forgeOpen ||
+      this.narrative.dialogues.isOpen()
+    ) {
+      return;
+    }
     if (event.button === 0) {
       this.setCastInput(true);
     }
@@ -743,7 +770,7 @@ export class GameEngine {
   }
 
   setCastInput(pressed: boolean): void {
-    if (this.state !== 'playing' || this.forgeOpen) return;
+    if (this.state !== 'playing' || this.forgeOpen || this.narrative.dialogues.isOpen()) return;
     this.audio.unlock();
     this.computeCastVectors();
     const selected = this.magicCore.getSelectedSpell();
@@ -1047,17 +1074,95 @@ export class GameEngine {
     this.emitSnapshot();
   }
 
+  private getNarrativeContext(): NarrativeContext {
+    return {
+      activeRegionId: this.worldManager.getCurrentRegionId(),
+      playerLevel: this.progression.levels.getLevel(),
+      discoveredPointIds: this.worldManager.exploration.getDiscoveredSet(),
+      getRegionFlag: (regionId, key) => this.worldManager.exploration.getFlag(regionId, key),
+      getQuestState: (questId) => this.narrative.quests.getState(questId),
+    };
+  }
+
+  private rebuildRegionNpcs(): void {
+    if (!this.scene) return;
+    if (this.regionNpcs) {
+      this.regionNpcs.dispose();
+      this.regionNpcs = null;
+    }
+    if (this.activeArena !== 'sanctum') return;
+    const ctx = this.getNarrativeContext();
+    const npcSnaps = this.narrative.getSnapshot(ctx).activeRegionNpcs;
+    this.regionNpcs = createRegionNpcs(
+      ctx.activeRegionId,
+      npcSnaps,
+      this.textures?.contactShadow ?? null,
+    );
+    this.scene.add(this.regionNpcs.group);
+  }
+
   private rebuildRegionInteractables(): void {
     if (!this.scene) return;
     if (this.regionInteractables) {
       this.regionInteractables.dispose();
       this.regionInteractables = null;
     }
-    if (this.activeArena !== 'sanctum') return;
+    if (this.activeArena !== 'sanctum') {
+      this.rebuildRegionNpcs();
+      return;
+    }
     const region = this.worldManager.getCurrentRegion();
     const items = this.worldManager.getActiveInteractables(region.id);
     this.regionInteractables = createRegionInteractables(region, items, this.regionAccentMap);
     this.scene.add(this.regionInteractables.group);
+    this.rebuildRegionNpcs();
+  }
+
+  selectDialogueChoice(choiceId: DialogueChoiceId): void {
+    const ctx = this.getNarrativeContext();
+    const res = this.narrative.selectDialogueChoice(
+      choiceId,
+      ctx,
+      (payload) => this.progression.grantReward(payload),
+      (regionId, key, value) => this.worldManager.setRegionFlag(regionId, key, value),
+    );
+    if (res.ok) {
+      this.audio.playUiTick(560);
+    } else if (res.reason) {
+      this.audio.playUiTick(240);
+    }
+    this.emitSnapshot();
+  }
+
+  closeDialogue(): void {
+    this.narrative.closeDialogue();
+    this.emitSnapshot();
+  }
+
+  acceptQuest(questId: QuestId): void {
+    const ctx = this.getNarrativeContext();
+    const res = this.narrative.acceptQuest(questId, ctx);
+    if (res.ok) {
+      this.audio.playStartChime();
+    } else {
+      this.audio.playUiTick(240);
+    }
+    this.emitSnapshot();
+  }
+
+  claimQuestReward(questId: QuestId): void {
+    const res = this.narrative.claimQuestReward(
+      questId,
+      (payload) => this.progression.grantReward(payload),
+      this.progression.levels.getLevel(),
+    );
+    if (res.ok) {
+      this.audio.playStartChime();
+    } else {
+      this.audio.playUiTick(240);
+      this.pushWorldToast(res.reason ?? 'Unable to claim reward.', 'locked', 2.4);
+    }
+    this.emitSnapshot();
   }
 
   private applyRegionEnvironment(
@@ -1179,6 +1284,7 @@ export class GameEngine {
     if (
       this.state !== 'playing' ||
       this.forgeOpen ||
+      this.narrative.dialogues.isOpen() ||
       this.playerCombat.death.isDead() ||
       this.activeArena !== 'sanctum'
     ) {
@@ -1223,6 +1329,11 @@ export class GameEngine {
       }
       return true;
     }
+    if (result.kind === 'npc') {
+      this.rebuildRegionNpcs();
+      this.emitSnapshot();
+      return true;
+    }
     return true;
   }
 
@@ -1251,6 +1362,11 @@ export class GameEngine {
       this.regionInteractables.dispose();
       this.regionInteractables = null;
     }
+    if (this.regionNpcs) {
+      this.regionNpcs.dispose();
+      this.regionNpcs = null;
+    }
+    this.narrative.closeDialogue();
     this.worldManager.clearNearbyInteractable();
 
     // Swap arena world geometry & dispose previous boss arena cleanly
@@ -1324,6 +1440,7 @@ export class GameEngine {
 
   private handlePlayerDeath(): void {
     this.clearAllInputs();
+    this.narrative.closeDialogue();
     this.magicCore.runtime.stopPersistentBeams('player');
     this.exitPointerLock();
     // Clear active harmful status effects so dead player never receives lingering ticks
@@ -1433,6 +1550,7 @@ export class GameEngine {
     this.exitPointerLock();
     this.progression.flushPendingPersistence();
     this.worldManager.flushPendingPersistence();
+    this.narrative.flushPendingPersistence();
     this.audio.playUiTick(390);
     this.setState(transitionState(this.state, 'paused'));
   }
@@ -1445,6 +1563,7 @@ export class GameEngine {
   returnToTitle(): void {
     if (this.state !== 'playing' && this.state !== 'paused') return;
     this.clearAllInputs();
+    this.narrative.closeDialogue();
     this.exitPointerLock();
     this.stopForgeTest();
     if (this.activeArena !== 'sanctum') {
@@ -1503,7 +1622,14 @@ export class GameEngine {
   }
 
   private onKeyDown(event: KeyboardEvent): void {
-    if (this.state !== 'playing' || this.forgeOpen || this.playerCombat.death.isDead()) return;
+    if (
+      this.state !== 'playing' ||
+      this.forgeOpen ||
+      this.narrative.dialogues.isOpen() ||
+      this.playerCombat.death.isDead()
+    ) {
+      return;
+    }
     const code = event.code;
     if (code === 'Space' && !event.repeat) {
       event.preventDefault();
@@ -1896,6 +2022,7 @@ export class GameEngine {
         if (ev.type === 'unlock_granted') {
           this.registerUnlockedSpellsIntoRegistry();
         } else if (ev.type === 'level_up') {
+          this.narrative.syncPlayerLevel(ev.newLevel);
           this.applyProgressionDerivedStats(true);
           this.syncWorldUnlockContext();
           this.rebuildRegionInteractables();
@@ -1909,9 +2036,75 @@ export class GameEngine {
         }
       });
 
+      const contentCheck = this.narrative.validateContent(this.worldManager.regions);
+      if (!contentCheck.ok) {
+        console.warn('[NarrativeManager] Content validation issues:', contentCheck.errors);
+      }
+      this.narrative.syncPlayerLevel(this.progression.levels.getLevel());
+      this.worldManager.setExternalInteractablesProvider((regionId) =>
+        this.narrative.getNpcInteractables(regionId, this.getNarrativeContext()),
+      );
+      this.worldManager.interactions.registerHandler('npc', (target) => {
+        const res = this.narrative.interactWithNpc(target.id, this.getNarrativeContext());
+        if (!res.ok) {
+          return {
+            ok: false,
+            kind: 'npc',
+            interactableId: target.id,
+            message: res.reason ?? 'Unable to speak right now.',
+            reason: res.reason,
+          };
+        }
+        this.clearAllInputs();
+        this.exitPointerLock();
+        return {
+          ok: true,
+          kind: 'npc',
+          interactableId: target.id,
+          message: `Speaking with ${res.displayName ?? target.label}`,
+        };
+      });
+
+      this.unsubNarrativeEvents?.();
+      this.unsubNarrativeEvents = this.narrative.onEvent((ev) => {
+        if (ev.type === 'dialogue_opened' || ev.type === 'dialogue_closed') {
+          this.rebuildRegionNpcs();
+          this.emitSnapshot();
+        } else if (ev.type === 'quest_accepted') {
+          this.rebuildRegionNpcs();
+          this.pushWorldToast(`Quest Accepted: ${ev.title}`, 'transition', 2.4);
+        } else if (ev.type === 'quest_objective_updated') {
+          this.pushWorldToast(
+            `${ev.label} (${ev.current}/${ev.required})`,
+            'discovery',
+            2.1,
+          );
+        } else if (ev.type === 'quest_completed') {
+          this.rebuildRegionNpcs();
+          this.audio.playStartChime();
+          this.pushWorldToast(`Quest Complete: ${ev.title} — Claim Reward`, 'unlock', 3.4);
+        } else if (ev.type === 'quest_reward_claimed') {
+          this.applyProgressionDerivedStats(true);
+          this.syncWorldUnlockContext();
+          this.rebuildRegionInteractables();
+          this.pushWorldToast(
+            ev.duplicate ? `${ev.title} already claimed.` : `Reward Claimed: ${ev.rewardLabel}`,
+            'unlock',
+            3.2,
+          );
+        } else if (ev.type === 'quest_unlocked') {
+          this.rebuildRegionNpcs();
+          this.emitSnapshot();
+        }
+      });
+
       this.unsubWorldEvents?.();
       this.unsubWorldEvents = this.worldManager.onEvent((ev) => {
-        if (ev.type === 'region_unlocked') {
+        if (ev.type === 'point_discovered') {
+          this.narrative.handleDiscovery(ev.pointId);
+        } else if (ev.type === 'region_changed') {
+          this.narrative.handleRegionChanged();
+        } else if (ev.type === 'region_unlocked') {
           this.rebuildRegionInteractables();
           this.pushWorldToast(`Region Unlocked: ${ev.name}`, 'unlock', 3.0);
         }
@@ -1922,6 +2115,9 @@ export class GameEngine {
         if (ev.type === 'reward_granted' && ev.reward) {
           this.progression.processEnemyDefeat(ev.reward);
         } else if (ev.type === 'enemy_defeated') {
+          if (ev.archetypeId) {
+            this.narrative.handleEnemyDefeated(ev.archetypeId);
+          }
           this.hitFeedbackLabelText = 'ENEMY DEFEATED';
           this.hitFeedbackLabelTimer = 1.15;
           this.audio.playUiTick(740);
@@ -1971,6 +2167,9 @@ export class GameEngine {
           this.audio.playUiTick(420);
           this.emitSnapshot();
         } else if (ev.type === 'boss_defeated' || ev.type === 'encounter_victory') {
+          if (ev.type === 'boss_defeated' && ev.bossId) {
+            this.narrative.handleBossDefeated(ev.bossId);
+          }
           this.hitFeedbackLabelText = 'BOSS VANQUISHED!';
           this.hitFeedbackLabelTimer = 2.6;
           this.audio.playStartChime();
@@ -2230,6 +2429,10 @@ export class GameEngine {
           this.elapsedSeconds,
           this.worldManager.getNearbyInteractable()?.id ?? null,
         );
+        this.regionNpcs?.update(
+          this.elapsedSeconds,
+          this.worldManager.getNearbyInteractable()?.id ?? null,
+        );
       } else {
         this.bossArenaWorld?.update(this.elapsedSeconds);
       }
@@ -2326,7 +2529,11 @@ export class GameEngine {
 
         // Update proximity interactables & brief toast/transition state without 60Hz React churn
         let worldUiDirty = false;
-        if (this.activeArena === 'sanctum' && !this.playerCombat.death.isDead()) {
+        if (
+          this.activeArena === 'sanctum' &&
+          !this.playerCombat.death.isDead() &&
+          !this.narrative.dialogues.isOpen()
+        ) {
           const yaw = cameraController.getYaw();
           if (this.worldManager.updateNearbyInteractable(this.playerState.position, -Math.sin(yaw), -Math.cos(yaw))) {
             worldUiDirty = true;
@@ -2496,6 +2703,8 @@ export class GameEngine {
     this.exitPointerLock();
     this.progression.flushPendingPersistence();
     this.worldManager.flushPendingPersistence();
+    this.narrative.flushPendingPersistence();
+    this.narrative.closeDialogue();
     window.removeEventListener('resize', this.handleResizeBound);
     window.removeEventListener('orientationchange', this.handleResizeBound);
     window.removeEventListener('pagehide', this.handlePageHideBound);
@@ -2511,6 +2720,9 @@ export class GameEngine {
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
 
+    this.unsubNarrativeEvents?.();
+    this.unsubNarrativeEvents = null;
+    this.worldManager.setExternalInteractablesProvider(null);
     this.unsubWorldEvents?.();
     this.unsubWorldEvents = null;
     this.unsubProgressionEvents?.();
@@ -2532,6 +2744,8 @@ export class GameEngine {
     this.bossVisuals = null;
     this.bossArenaWorld?.dispose();
     this.bossArenaWorld = null;
+    this.regionNpcs?.dispose();
+    this.regionNpcs = null;
     this.regionInteractables?.dispose();
     this.regionInteractables = null;
     this.regionWorld?.dispose();

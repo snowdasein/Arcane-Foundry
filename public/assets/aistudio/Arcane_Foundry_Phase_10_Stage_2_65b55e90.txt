@@ -1,0 +1,261 @@
+ARCANE FOUNDRY — PHASE 10 — STAGE 2 NPCs, Dialogue & Quest System
+Foundation
+
+Continue developing the existing Arcane Foundry project in the existing
+repository: snowdasein/Arcane-Foundry
+
+Current baseline: - Phase 10 Stage 1: World Exploration Foundation. -
+Stage 1.1: World exploration hardening. - Stage 1.2: transition,
+spawn-boundary, and stale-interaction hardening. - Current expected base
+commit: 8925722827c8df3166038508fd395235d4d0864f. - Preserve all
+existing Phase 1–9 systems and all completed Phase 10 Stage 1, 1.1, and
+1.2 work.
+
+PROJECT CONTEXT
+
+Arcane Foundry is an existing browser-based 3D first-person magical
+action game built with React, TypeScript, Vite, and Three.js. It must
+remain playable on desktop browsers and Android browsers.
+
+This is an incremental extension of the existing project. Do not
+restart, replace, or rewrite the game. Do not introduce multiplayer.
+
+IMPORTANT WORKFLOW CONSTRAINT
+
+The project owner works from an Android device and cannot reliably run
+automated test suites, TypeScript checks, or production builds locally.
+Do not make successful local execution of those commands a prerequisite
+for completing this stage.
+
+You must still: - Inspect the existing source code before changing it. -
+Use static code analysis and careful reasoning to identify integration
+risks. - Add or update automated tests where appropriate, but do not
+claim they were executed unless you actually executed them and have
+verifiable output. - Never fabricate test, lint, type-check, build,
+browser, or Android results. - Clearly distinguish implemented code,
+tests authored, commands actually executed, and behavior not verified at
+runtime. - Do not stop the stage merely because an execution environment
+is unavailable.
+
+STAGE 2 OBJECTIVE
+
+Implement the first complete, extensible NPC, dialogue, and quest-system
+foundation, integrated with the existing world exploration architecture.
+
+This stage must deliver a usable first quest experience in Sanctum
+Courtyard while establishing reusable systems for future regions and
+quest content.
+
+Do not attempt to populate every region with NPCs or a large amount of
+content. Build the reusable foundation and a small, coherent initial
+content slice.
+
+1.  ARCHITECTURE AND INTEGRATION AUDIT
+
+Before coding: - Inspect the current GameEngine, WorldManager,
+RegionManager, InteractionFramework, ExplorationTracker, WorldStorage,
+region definitions, UI architecture, player interaction/input handling,
+progression, reward, inventory, and persistence systems. - Identify the
+existing authoritative interaction and save flows. - Reuse existing
+systems and conventions wherever possible. - Do not create parallel
+player progression, reward, inventory, world-state, or persistence
+systems. - Do not duplicate functionality already implemented. - Confirm
+the actual current repository structure and adapt to it rather than
+assuming file names or APIs from this prompt.
+
+2.  NPC SYSTEM
+
+Create a reusable NPC system with: - Stable, unique NPC IDs. - NPC
+definitions separate from runtime state. - Region ownership and world
+position. - Display name, description, visual identity, and interaction
+range. - NPC availability conditions where needed. - Interaction routed
+through the existing world interaction architecture. - Runtime
+registration and cleanup integrated with region transitions. - No
+interaction with NPCs belonging to inactive, unknown, or locked
+regions. - No duplicate NPC registration or duplicate interaction
+execution. - NPCs must not bypass existing player interaction distance
+or input validation.
+
+NPC presentation: - Add a clear but restrained visual distinction
+between NPCs and ordinary scenery. - Provide an interaction prompt when
+the player is close enough. - Support both desktop input and Android
+touch input using the existing control conventions. - Do not add a large
+permanent HUD panel. - Keep text readable on small mobile screens.
+
+Do not implement combat AI, companions, merchants, or complex NPC
+schedules in this stage.
+
+3.  DIALOGUE SYSTEM
+
+Implement a data-driven dialogue framework: - Dialogue trees with stable
+node IDs. - NPC-specific entry nodes. - Dialogue text and optional
+response choices. - Choice conditions and resulting actions. - Safe
+handling of missing nodes, invalid choices, and cyclic references. -
+Dialogue state must not mutate quest or progression state merely because
+a dialogue window was opened. - Actions must execute only after the
+player explicitly selects the corresponding response. - Prevent double
+activation from rapid clicks or touch input. - Support closing dialogue
+cleanly and returning control to gameplay. - Preserve the existing
+camera, movement, and input behavior when dialogue opens and closes. -
+Avoid dialogue UI blocking essential mobile controls after it is closed.
+
+Create a small reusable dialogue UI that fits the existing visual
+design.
+
+4.  QUEST SYSTEM
+
+Implement a reusable quest framework with: - Stable quest IDs. - Quest
+definitions separate from per-player quest state. - Quest title,
+description, optional NPC association, and objectives. - States such as
+locked, available, active, completed, and claimed, as appropriate to
+existing project conventions. - Explicit acceptance when required; do
+not silently activate quests merely because the player spoke to an
+NPC. - Objective progress tracked by authoritative game events rather
+than UI state. - Completion conditions evaluated centrally and safely. -
+Rewards granted through the existing reward/progression/inventory
+systems. - Reward claims must be idempotent: repeated interactions,
+duplicate events, reloads, or repeated claim attempts must never grant
+the same reward twice. - Quest prerequisites and unlock chains. - Clear
+handling of abandoned, unavailable, or already completed quests if those
+states are supported by the design. - No automatic reward for simply
+opening dialogue.
+
+Initial objective types should be limited to those supported cleanly by
+the current architecture: - Discover a registered exploration point. -
+Interact with a registered NPC or world interactable. - Defeat a
+specified enemy or boss, using existing authoritative combat/progression
+events.
+
+Do not add arbitrary objective types that cannot be connected reliably
+to existing event sources.
+
+5.  INITIAL PLAYABLE CONTENT
+
+Implement a small first quest chain in Sanctum Courtyard: - Add one NPC
+with a distinct identity and a clear narrative purpose. - Give the NPC
+an introductory dialogue. - Provide a short quest chain of at least two
+quests, where the second quest depends on completion of the first. - Use
+existing Sanctum Courtyard exploration points and the existing world
+interaction/discovery flow where suitable. - At least one objective must
+require discovering an existing registered exploration point. - At least
+one objective must require an explicit player interaction. - Make
+objective progress visible in the UI. - Show clear feedback when an
+objective advances, a quest becomes complete, or a reward is claimed. -
+Use rewards already supported by the game’s existing progression and
+reward architecture. Do not invent a new currency or bypass reward
+validation. - Ensure the initial quest chain can be completed without
+entering a region that is locked by default.
+
+Do not add large amounts of lore, multiple NPCs, or content across all
+five regions. Keep this stage focused on proving the framework with a
+small but complete playable quest chain.
+
+6.  QUEST UI AND PLAYER FEEDBACK
+
+Add a compact quest interface integrated with the existing UI: - Active
+quest title and description. - Objective list and progress state. -
+Available quest indicator when appropriate. - Completed/claimable
+state. - Clear acceptance and reward-claim actions. - Dialogue and quest
+panels must behave correctly on desktop and narrow Android screens. -
+Avoid overlapping or obscuring movement and interaction controls. - UI
+must reflect authoritative quest state; it must not be the source of
+truth.
+
+7.  PERSISTENCE AND DATA SAFETY
+
+Integrate NPC-related and quest-related persistent state with the
+existing storage architecture: - Inspect and reuse the current
+persistence mechanisms. - Use stable IDs and versioned data structures
+consistent with the existing project. - Persist accepted quests,
+objective progress, completion, and reward-claim status. - Do not
+persist transient dialogue-window visibility as permanent quest
+progress. - Handle missing, malformed, outdated, or unknown quest IDs
+safely. - Do not erase unrelated player data when loading or migrating
+quest state. - Ensure duplicate event delivery or reloads cannot
+duplicate progress or rewards. - Preserve existing saves and backward
+compatibility. - Do not silently reset existing world exploration or
+progression data.
+
+8.  REGION TRANSITIONS AND LIFECYCLE
+
+Ensure: - NPCs are registered only for the active region. - NPC
+interactions from a previous region are rejected. - Region transitions
+close active dialogue safely. - Region transitions do not erase valid
+quest progress. - Returning to Sanctum Courtyard restores the correct
+NPC and quest availability. - No duplicate NPCs, listeners, event
+subscriptions, or interaction handlers accumulate after repeated
+transitions. - Any listeners or runtime resources created by the new
+systems are cleaned up correctly.
+
+9.  SECURITY AND STATE INTEGRITY
+
+Treat all UI actions and interaction requests as untrusted inputs. -
+Validate NPC IDs, quest IDs, dialogue node IDs, choice IDs, objective
+IDs, and reward claims. - Do not trust client-visible quest progress as
+authoritative. - Reject unknown or forged IDs without mutating state. -
+Reject interactions with NPCs outside the active region or outside
+interaction range. - Prevent re-entrant quest completion and reward
+claiming. - Ensure invalid actions do not partially mutate quest,
+progression, inventory, or persistence state.
+
+10. REGRESSION PRESERVATION
+
+Inspect the changes for unintended effects on: - Existing first-person
+movement and camera. - Desktop mouse and keyboard input. - Android touch
+controls. - Spell casting and spell selection. - Elemental mastery and
+damage attribution. - Enemies and bosses. - Existing reward and
+progression systems. - Inventory and player saves. - World transitions
+and exploration discovery. - Existing Phase 1–9 gameplay.
+
+Do not change combat balance, spell balance, enemy balance, or existing
+progression economy unless a direct integration fix is strictly
+necessary. If a change is necessary, keep it minimal and explain it.
+
+11. CODE QUALITY AND DOCUMENTATION
+
+-   Follow existing TypeScript conventions.
+-   Keep definitions, runtime managers, persistence, and UI
+    responsibilities separated.
+-   Avoid giant monolithic files.
+-   Avoid any unless an existing boundary makes it unavoidable; explain
+    any use.
+-   Remove dead code and avoid duplicate systems.
+-   Add focused automated tests for the new logic and regressions where
+    appropriate. Tests being authored is not evidence that they ran.
+-   Update ROADMAP.md with the actual Stage 2 scope and implementation
+    status.
+-   Document the NPC, dialogue, and quest architecture and how to add
+    future NPCs and quests.
+-   Do not write that tests, lint, type checking, builds, or device
+    validation passed unless they were actually run and their results
+    are available.
+
+12. FINAL REPORT
+
+At completion, provide: - Summary of implemented systems. - Exact files
+created and modified. - NPC and dialogue architecture. - Quest state
+model and objective event sources. - Initial NPC and quest chain
+content. - Persistence and reward idempotency behavior. - Desktop and
+Android input/UI considerations. - Automated tests added, clearly
+labeled as authored or actually executed. - Commands actually executed
+and their real outputs, if any. - Known limitations and behavior not
+verified at runtime. - Commit SHA and commit message if changes are
+committed and pushed to main.
+
+Do not claim that the game was tested in a browser or on Android unless
+that actually happened.
+
+SCOPE BOUNDARY
+
+Complete only Phase 10 Stage 2.
+
+Do not implement: - Puzzle systems. - Collectible systems unrelated to
+quest objectives. - Dungeons or new combat modes. - Large-scale NPC
+populations. - NPC combat or companion AI. - Multiplayer. - New regions
+or a redesign of the five existing regions. - Unrequested changes to
+Phase 1–9 systems.
+
+Do not start Stage 3. Do not expand scope to fill time.
+
+When Stage 2 is complete, stop and wait for review and approval before
+continuing.

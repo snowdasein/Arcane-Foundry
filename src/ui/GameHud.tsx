@@ -1,4 +1,4 @@
-import { Award, Compass, Flame, Pause, RotateCcw, SlidersHorizontal, Swords, Volume2, VolumeX } from 'lucide-react';
+import { Award, Compass, Flame, Pause, RotateCcw, ScrollText, SlidersHorizontal, Swords, Volume2, VolumeX } from 'lucide-react';
 import { QUALITY_ORDER, QUALITY_PRESETS, type QualityTier } from '../core/config';
 import type { EngineSnapshot } from '../core/state';
 
@@ -9,11 +9,13 @@ interface GameHudProps {
   combatTestOpen: boolean;
   progressionOpen: boolean;
   worldOpen: boolean;
+  questsOpen: boolean;
   onToggleControls: () => void;
   onOpenForge: () => void;
   onToggleCombatTest: () => void;
   onToggleProgression: () => void;
   onToggleWorld: () => void;
+  onToggleQuests: () => void;
   onSelectSensitivity: (value: number) => void;
   onSelectQuality: (tier: QualityTier) => void;
   onToggleMute: () => void;
@@ -34,11 +36,13 @@ export function GameHud({
   combatTestOpen,
   progressionOpen,
   worldOpen,
+  questsOpen,
   onToggleControls,
   onOpenForge,
   onToggleCombatTest,
   onToggleProgression,
   onToggleWorld,
+  onToggleQuests,
   onSelectSensitivity,
   onSelectQuality,
   onToggleMute,
@@ -67,7 +71,7 @@ export function GameHud({
           </div>
 
           {/* Utility buttons (>=44px tap target on touchscreens) */}
-          <div className="flex items-center gap-1 sm:gap-2 pointer-events-auto shrink-0">
+          <div className="flex flex-wrap justify-end items-center gap-1 sm:gap-2 pointer-events-auto shrink-0 max-w-[78vw] sm:max-w-none">
             <button
               type="button"
               tabIndex={-1}
@@ -127,6 +131,37 @@ export function GameHud({
             >
               <Compass className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#6ce5ec] shrink-0" />
               <span className="hidden sm:inline">World</span>
+            </button>
+
+            <button
+              type="button"
+              tabIndex={-1}
+              data-testid="open-quests-button"
+              aria-label="Quest Ledger"
+              aria-pressed={questsOpen}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onToggleQuests();
+              }}
+              className={`relative min-h-[44px] sm:min-h-[40px] px-2 sm:px-3 rounded-md flex items-center justify-center gap-1 sm:gap-1.5 border font-semibold text-[11px] sm:text-xs tracking-wide transition-colors cursor-pointer whitespace-nowrap ${
+                questsOpen
+                  ? 'bg-[#c49a52] border-[#f0d8a8] text-[#111924]'
+                  : 'bg-[#1b2738]/90 hover:bg-[#24344b] border-[#c49a52]/55 text-[#f7f2e8]'
+              }`}
+            >
+              <ScrollText className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#f5cf6e] shrink-0" />
+              <span className="hidden sm:inline">Quests</span>
+              {(snapshot.narrative.claimableQuestCount > 0 ||
+                snapshot.narrative.availableQuestCount > 0) && (
+                <span
+                  aria-hidden="true"
+                  className={`w-2 h-2 rounded-full absolute top-1 right-1 ${
+                    snapshot.narrative.claimableQuestCount > 0
+                      ? 'bg-[#f5cf6e]'
+                      : 'bg-[#6ce5ec]'
+                  }`}
+                />
+              )}
             </button>
 
             <button

@@ -58,6 +58,7 @@ export class WorldManager {
   private pendingPersist = false;
   private saveBlockedByFutureVersion = false;
   private lastSavedSignature: string | null = null;
+  private externalInteractablesProvider: ((regionId: RegionId) => InteractableInstance[]) | null = null;
 
   constructor(options: WorldManagerOptions = {}) {
     const initialRegions = options.regions ?? REGION_DEFINITIONS;
@@ -463,6 +464,12 @@ export class WorldManager {
     return changed;
   }
 
+  setExternalInteractablesProvider(
+    provider: ((regionId: RegionId) => InteractableInstance[]) | null,
+  ): void {
+    this.externalInteractablesProvider = provider;
+  }
+
   getActiveInteractables(regionId: RegionId = this.currentRegionId): InteractableInstance[] {
     const region = this.regions.get(regionId);
     if (!region) return [];
@@ -502,6 +509,16 @@ export class WorldManager {
         explorationPointId: pt.id,
         discovered,
       });
+    }
+
+    if (this.externalInteractablesProvider) {
+      const extras = this.externalInteractablesProvider(regionId);
+      for (let i = 0; i < extras.length; i++) {
+        const item = extras[i];
+        if (item && item.regionId === regionId) {
+          list.push(item);
+        }
+      }
     }
 
     return list;

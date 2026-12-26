@@ -1,6 +1,7 @@
 import type { BossHudSnapshot, BossId } from '../bosses/BossTypes';
 import type { CombatDamageElement, DefensePresetId } from '../combat/DamageTypes';
 import type { EnemyInspectionSnapshot } from '../enemies/EnemyTypes';
+import type { NarrativeSnapshot } from '../narrative/NarrativeTypes';
 import type { ProgressionSnapshot } from '../progression/ProgressionTypes';
 import type { WorldSnapshot } from '../world-exploration/WorldTypes';
 
@@ -56,6 +57,7 @@ export interface EngineSnapshot {
   bossHud: BossHudSnapshot;
   progression: ProgressionSnapshot;
   world: WorldSnapshot;
+  narrative: NarrativeSnapshot;
   worldToast: { text: string; kind: 'discovery' | 'transition' | 'locked' | 'unlock' } | null;
   worldTransitionActive: boolean;
 }

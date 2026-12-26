@@ -1,4 +1,4 @@
-import { Compass, Lock, MapPin, Navigation, Sparkles, X } from 'lucide-react';
+import { Compass, Lock, MapPin, MessageSquare, Navigation, Sparkles, X } from 'lucide-react';
 import type { EngineSnapshot } from '../core/state';
 import type { RegionId } from '../world-exploration/WorldTypes';
 
@@ -24,8 +24,13 @@ export function ExplorationOverlay({
   onInteract,
   onTravelToRegion,
 }: ExplorationOverlayProps) {
-  const { world, worldToast, worldTransitionActive } = snapshot;
-  const nearby = snapshot.activeArena === 'sanctum' && !snapshot.playerDead ? world.nearbyInteractable : null;
+  const { world, worldToast, worldTransitionActive, narrative } = snapshot;
+  const nearby =
+    snapshot.activeArena === 'sanctum' &&
+    !snapshot.playerDead &&
+    narrative.activeDialogue === null
+      ? world.nearbyInteractable
+      : null;
 
   return (
     <>
@@ -78,11 +83,13 @@ export function ExplorationOverlay({
             className={`min-h-[44px] px-3.5 py-2 rounded-lg border shadow-[0_8px_24px_rgba(8,12,20,0.62)] flex items-center gap-2.5 text-left transition-colors cursor-pointer ${
               nearby.locked
                 ? 'bg-[#2c1f17]/95 hover:bg-[#38271c] border-[#d4934f]/75 text-[#ffe8cc]'
-                : nearby.kind === 'region_entrance'
-                  ? 'bg-[#15283a]/95 hover:bg-[#1e3850] border-[#6ce5ec]/75 text-[#e8fdff]'
-                  : nearby.discovered
-                    ? 'bg-[#1b2833]/92 hover:bg-[#233442] border-[#6ce5ec]/40 text-[#d8eaed]'
-                    : 'bg-[#292316]/95 hover:bg-[#38301c] border-[#f0c973]/80 text-[#fff3d1]'
+                : nearby.kind === 'npc'
+                  ? 'bg-[#172c38]/95 hover:bg-[#203c4c] border-[#f0c973]/80 text-[#fff6dc]'
+                  : nearby.kind === 'region_entrance'
+                    ? 'bg-[#15283a]/95 hover:bg-[#1e3850] border-[#6ce5ec]/75 text-[#e8fdff]'
+                    : nearby.discovered
+                      ? 'bg-[#1b2833]/92 hover:bg-[#233442] border-[#6ce5ec]/40 text-[#d8eaed]'
+                      : 'bg-[#292316]/95 hover:bg-[#38301c] border-[#f0c973]/80 text-[#fff3d1]'
             }`}
           >
             <span className="hidden sm:inline-flex items-center justify-center min-w-[22px] h-[22px] px-1 rounded bg-[#0c141f] border border-[#c49a52]/65 text-[10px] font-bold text-[#f7f2e8]">
@@ -90,6 +97,8 @@ export function ExplorationOverlay({
             </span>
             {nearby.locked ? (
               <Lock className="w-4 h-4 text-[#f0a85b] shrink-0" />
+            ) : nearby.kind === 'npc' ? (
+              <MessageSquare className="w-4 h-4 text-[#f5cf6e] shrink-0" />
             ) : nearby.kind === 'region_entrance' ? (
               <Navigation className="w-4 h-4 text-[#6ce5ec] shrink-0" />
             ) : (
@@ -100,11 +109,13 @@ export function ExplorationOverlay({
               <div className="text-[10px] opacity-85 whitespace-nowrap">
                 {nearby.locked
                   ? nearby.lockReason ?? 'Locked'
-                  : nearby.kind === 'region_entrance'
-                    ? `Travel to ${nearby.subtitle ?? 'Region'}`
-                    : nearby.discovered
-                      ? 'Already discovered'
-                      : 'Tap or press G to discover'}
+                  : nearby.kind === 'npc'
+                    ? nearby.subtitle ?? 'Tap or press G to speak'
+                    : nearby.kind === 'region_entrance'
+                      ? `Travel to ${nearby.subtitle ?? 'Region'}`
+                      : nearby.discovered
+                        ? 'Already discovered'
+                        : 'Tap or press G to discover'}
               </div>
             </div>
           </button>

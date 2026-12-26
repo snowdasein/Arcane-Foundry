@@ -2,7 +2,7 @@
 
 Real-time 3D fantasy action game centered on a customizable, player-created magic system. Built for modern web browsers with Android touchscreen devices as the primary target.
 
-## Current State (Phases 1–9 + Phase 10 Stages 0, 1, 1.1 & 1.2 Complete)
+## Current State (Phases 1–9 + Phase 10 Stages 0, 1, 1.1, 1.2 & 2 Complete)
 
 - **Phase 1 — Foundation**: React 19 + TypeScript + Vite + Three.js engine isolated outside React reconciliation, Sanctum Courtyard procedural 3D environment, WebGL capability probing & context-lost recovery, quality presets (`Performance`, `Balanced`, `High`), Web Audio synthesizer, and pooled `InstancedMesh` ambient motes.
 - **Phase 2 — Player Controller & Mobile Movement**: Fixed-timestep camera-relative locomotion (WASD, analog virtual joystick, sprint, jump, coyote time, jump buffering, collision resolution) and simultaneous multi-touch pointer-capture controls.
@@ -17,6 +17,7 @@ Real-time 3D fantasy action game centered on a customizable, player-created magi
 - **Phase 10 Stage 1 — World Exploration Foundation**: Modular `src/world-exploration/` system with 5 distinct regions (**Sanctum Courtyard** explorable hub + foundational **Ember Foundry**, **Frostspire Ridge**, **Sunken Observatory**, **Obsidian Citadel**), seamless interactive region transitions, unique discovery tracking, reusable `InteractionFramework`, isolated `arcane_foundry.world.v1` persistence, tracked 3D resource disposal (`RegionWorldRenderer.ts`), and minimal `ExplorationOverlay`. (NPCs, quests, puzzles, and full region content passes remain planned for Stage 2+.)
 - **Phase 10 Stage 1.1 — World Exploration Audit & Hardening**: Enforced active-region discovery validation in `WorldManager.discoverPoint()`, region registration/spawn bounds validation in `RegionManager`, interaction re-entrancy & non-finite guards in `InteractionFramework`, registered-ID save validation + no-op write deduplication + dirty-state retention on storage failure (`WorldStorage`/`WorldManager`), point-light/reference cleanup in `RegionWorldRenderer`, and stale interactable clearing on boss arena entry/teardown.
 - **Phase 10 Stage 1.2 — Transition Integrity, Spawn Validation & Regression Closure**: Enforced active-source connection ownership and `targetRegionId` matching in `WorldManager.transitionToRegion()`, unified inclusive radial spawn-bounds validation (`hypot(x, z) <= arenaRadius`) across `RegionManager.register()`, `validateConnections()`, and runtime transitions (no silent clamping or fallback bypass), and introduced authoritative `WorldManager.interactWith(target)` validation routed from `interactNearest()`.
+- **Phase 10 Stage 2 — NPCs, Dialogue & Quest System Foundation**: Pure-simulation `src/narrative/` subsystem (`NpcManager`, `DialogueManager`, `QuestManager`, `NarrativeStorage`, `NarrativeManager`, `NpcContent`) integrated directly with `WorldManager`/`InteractionFramework` (via `setExternalInteractablesProvider` and `'npc'` handler) and `ProgressionManager.grantReward()` (duplicate-safe `quest_reward:<questId>`). Delivers **Archivist Lyra** (`npc_archivist_lyra`) and a playable 2-quest chain in **Sanctum Courtyard** (*Survey the Sanctum* → *Seal the Survey Ledger*, completable without entering locked regions), isolated `arcane_foundry.narrative.v1` persistence, procedural 3D `NpcRenderer.ts` with tracked disposal, compact `DialogueOverlay.tsx`, and `QuestPanel.tsx` tracker + drawer.
 
 ## Quick Start
 
@@ -29,15 +30,15 @@ Open `http://localhost:3000` in your browser. Append `?autostart=1` to skip dire
 
 ## Controls
 
-- **Desktop**: `WASD` / Arrows move · Click canvas for Pointer Lock mouse look (or click-drag) · Left-click / `E` / `F` cast · `G` interact (region gates & landmarks) · `1`–`9` select spell · `B` toggle Spell Forge · `K` toggle Progression · `N` toggle World Regions · `Shift` sprint · `Space` jump · `Esc` close open panels / pause · `M` mute · `R` reset position & view.
-- **Mobile Touch**: Left analog joystick move · Drag open playfield to look · Tap/hold **Cast** · **Run** · **Jump** · Tap proximity prompt to interact · Scroll spell bar · **Forge** button to craft custom spells · **World** button to inspect/travel regions · **Lv** button to open Progression.
+- **Desktop**: `WASD` / Arrows move · Click canvas for Pointer Lock mouse look (or click-drag) · Left-click / `E` / `F` cast · `G` interact (NPCs, region gates & landmarks) · `1`–`9` select spell · `B` toggle Spell Forge · `J` toggle Quest Ledger · `K` toggle Progression · `N` toggle World Regions · `Shift` sprint · `Space` jump · `Esc` close dialogue / open panels / pause · `M` mute · `R` reset position & view.
+- **Mobile Touch**: Left analog joystick move · Drag open playfield to look · Tap/hold **Cast** · **Run** · **Jump** · Tap proximity prompt to speak or discover · Scroll spell bar · **Forge** button to craft custom spells · **World** button to inspect/travel regions · **Quests** button to open Quest Ledger · **Lv** button to open Progression.
 
 ## Scripts
 
 - `npm run dev` — Start the Vite development server on port `3000` (`0.0.0.0`).
 - `npm run build` — Build production static assets into `dist/`.
 - `npm run lint` — TypeScript type-check only (`tsc --noEmit`; no ESLint configured).
-- `npm test` — Run all unit and integration tests (`foundation`, `movement`, `magic`, `phase4`, `phase5`, `phase6`, `phase7`, `phase8`, `phase9`, `phase10_stage0`, `phase10_stage1`, `phase10_stage1_1`, `phase10_stage1_2`).
+- `npm test` — Run all unit and integration tests (`foundation`, `movement`, `magic`, `phase4`, `phase5`, `phase6`, `phase7`, `phase8`, `phase9`, `phase10_stage0`, `phase10_stage1`, `phase10_stage1_1`, `phase10_stage1_2`, `phase10_stage2`).
 
 ## Documentation
 
