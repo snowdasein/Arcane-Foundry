@@ -246,6 +246,46 @@ export class WorldManager {
       };
     }
 
+    const fromDef = this.regions.get(fromRegionId);
+    let matchingConn = undefined;
+    if (connectionId !== undefined) {
+      const cleanConnId = typeof connectionId === 'string' ? connectionId.trim() : '';
+      if (!cleanConnId) {
+        return {
+          ok: false,
+          fromRegionId,
+          toRegionId: targetRegionId,
+          spawn: { x: 0, y: 0, z: 0 },
+          yaw: 0,
+          reason: 'Connection ID must be a non-empty string when provided.',
+        };
+      }
+      const found = fromDef?.connections.find((c) => c.id === cleanConnId);
+      if (!found) {
+        return {
+          ok: false,
+          fromRegionId,
+          toRegionId: targetRegionId,
+          spawn: { x: 0, y: 0, z: 0 },
+          yaw: 0,
+          reason: `Connection "${cleanConnId}" does not exist in active region "${fromRegionId}".`,
+        };
+      }
+      if (found.targetRegionId !== targetRegionId) {
+        return {
+          ok: false,
+          fromRegionId,
+          toRegionId: targetRegionId,
+          spawn: { x: 0, y: 0, z: 0 },
+          yaw: 0,
+          reason: `Connection "${cleanConnId}" targets region "${found.targetRegionId}", not requested destination "${targetRegionId}".`,
+        };
+      }
+      matchingConn = found;
+    } else {
+      matchingConn = fromDef?.connections.find((c) => c.targetRegionId === targetRegionId);
+    }
+
     if (!this.regions.isUnlocked(targetRegionId)) {
       const reason = this.regions.getLockReason(targetRegionId) ?? 'Region is locked.';
       this.emit({
@@ -264,20 +304,32 @@ export class WorldManager {
       };
     }
 
-    const fromDef = this.regions.get(fromRegionId);
-    const matchingConn = connectionId
-      ? fromDef?.connections.find((c) => c.id === connectionId)
-      : fromDef?.connections.find((c) => c.targetRegionId === targetRegionId);
-
     const rawSpawn = matchingConn ? matchingConn.destinationSpawn : targetDef.defaultSpawn;
-    const spawnValid =
-      Number.isFinite(rawSpawn.x) &&
-      Number.isFinite(rawSpawn.y) &&
-      Number.isFinite(rawSpawn.z) &&
-      Math.hypot(rawSpawn.x, rawSpawn.z) <= targetDef.arenaRadius;
-    const spawn = spawnValid ? { ...rawSpawn } : { ...targetDef.defaultSpawn };
     const rawYaw = matchingConn ? matchingConn.destinationYaw : targetDef.defaultYaw;
-    const yaw = Number.isFinite(rawYaw) ? rawYaw : targetDef.defaultYaw;
+    if (!RegionManager.isWithinArenaBounds(rawSpawn, targetDef.arenaRadius)) {
+      const label = matchingConn ? `connection "${matchingConn.id}" destinationSpawn` : `region "${targetRegionId}" defaultSpawn`;
+      return {
+        ok: false,
+        fromRegionId,
+        toRegionId: targetRegionId,
+        spawn: { x: 0, y: 0, z: 0 },
+        yaw: 0,
+        reason: `Invalid spawn: ${label} is non-finite or outside destination arenaRadius (${targetDef.arenaRadius}).`,
+      };
+    }
+    if (typeof rawYaw !== 'number' || !Number.isFinite(rawYaw)) {
+      return {
+        ok: false,
+        fromRegionId,
+        toRegionId: targetRegionId,
+        spawn: { x: 0, y: 0, z: 0 },
+        yaw: 0,
+        reason: `Invalid yaw for transition to region "${targetRegionId}".`,
+      };
+    }
+
+    const spawn = { ...rawSpawn };
+    const yaw = rawYaw;
 
     if (fromRegionId === targetRegionId) {
       return {
@@ -487,23 +539,85 @@ export class WorldManager {
     this.nearbyInteractable = null;
   }
 
+  /**
+   * Authoritatively validates and dispatches an interaction strictly against
+   * interactables currently registered in the active unlocked region.
+   */
+  interactWith(target: InteractableInstance): InteractionResult {
+    if (
+      !target ||
+      typeof target.id !== 'string' ||
+      !target.id.trim() ||
+      typeof target.regionId !== 'string' ||
+      !target.regionId.trim()
+    ) {
+      return {
+        ok: false,
+        kind: target?.kind ?? 'object',
+        interactableId: target?.id ?? '',
+        message: 'Invalid interaction target.',
+        reason: 'Interaction target is missing a valid id or regionId.',
+      };
+    }
+
+    if (!this.regions.isUnlocked(this.currentRegionId)) {
+      if (this.nearbyInteractable?.id === target.id) {
+        this.nearbyInteractable = null;
+      }
+      return {
+        ok: false,
+        kind: target.kind,
+        interactableId: target.id,
+        message: 'Active region is locked.',
+        reason: `Active region "${this.currentRegionId}" is locked.`,
+      };
+    }
+
+    if (target.regionId !== this.currentRegionId) {
+      if (this.nearbyInteractable?.id === target.id && this.nearbyInteractable.regionId === target.regionId) {
+        this.nearbyInteractable = null;
+      }
+      const reason = !this.regions.has(target.regionId)
+        ? `Target "${target.id}" references unknown region "${target.regionId}".`
+        : this.regions.isUnlocked(target.regionId)
+          ? `Stale interactable "${target.id}" from region "${target.regionId}" rejected in active region "${this.currentRegionId}".`
+          : `Interactable "${target.id}" belongs to locked region "${target.regionId}".`;
+      return {
+        ok: false,
+        kind: target.kind,
+        interactableId: target.id,
+        message: 'That target is no longer in the active region.',
+        reason,
+      };
+    }
+
+    const activeInteractables = this.getActiveInteractables(this.currentRegionId);
+    const authoritative = activeInteractables.find(
+      (item) => item.id === target.id && item.kind === target.kind && item.regionId === this.currentRegionId,
+    );
+    if (!authoritative) {
+      if (this.nearbyInteractable?.id === target.id) {
+        this.nearbyInteractable = null;
+      }
+      return {
+        ok: false,
+        kind: target.kind,
+        interactableId: target.id,
+        message: 'That target is not available here.',
+        reason: `Interactable "${target.id}" (${target.kind}) is not registered in active region "${this.currentRegionId}".`,
+      };
+    }
+
+    return this.interactions.interact(authoritative);
+  }
+
   interactNearest(playerPos?: Vec3Position, lookDirX?: number, lookDirZ?: number): InteractionResult | null {
     if (playerPos) {
       this.updateNearbyInteractable(playerPos, lookDirX, lookDirZ);
     }
     const target = this.nearbyInteractable;
     if (!target) return null;
-    if (target.regionId !== this.currentRegionId) {
-      this.nearbyInteractable = null;
-      return {
-        ok: false,
-        kind: target.kind,
-        interactableId: target.id,
-        message: 'That target is no longer in the active region.',
-        reason: `Stale interactable from region "${target.regionId}" rejected in "${this.currentRegionId}".`,
-      };
-    }
-    return this.interactions.interact(target);
+    return this.interactWith(target);
   }
 
   private computeSaveSignature(save: WorldSaveData): string {

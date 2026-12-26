@@ -37,8 +37,27 @@ export class RegionManager {
     );
   }
 
+  /**
+   * Project-wide playable-bound convention (matches src/player/state.ts radial clamp):
+   * inclusive circle centered at (0, 0) where hypot(x, z) <= arenaRadius.
+   */
+  static isWithinArenaBounds(
+    pos: { x: number; y: number; z: number } | undefined,
+    arenaRadius: number,
+  ): boolean {
+    if (
+      !RegionManager.isFiniteVec3(pos) ||
+      typeof arenaRadius !== 'number' ||
+      !Number.isFinite(arenaRadius) ||
+      arenaRadius <= 0
+    ) {
+      return false;
+    }
+    return Math.hypot(pos!.x, pos!.z) <= arenaRadius;
+  }
+
   register(def: RegionDefinition): RegisterRegionResult {
-    const id = typeof def.id === 'string' ? def.id.trim() : '';
+    const id = typeof def?.id === 'string' ? def.id.trim() : '';
     if (!id) {
       return { ok: false, reason: 'Region ID must be a non-empty string.' };
     }
@@ -54,15 +73,29 @@ export class RegionManager {
     if (!RegionManager.isFiniteVec3(def.defaultSpawn)) {
       return { ok: false, reason: `Region "${id}" requires a finite defaultSpawn.` };
     }
+    if (!RegionManager.isWithinArenaBounds(def.defaultSpawn, def.arenaRadius)) {
+      const dist = Math.hypot(def.defaultSpawn.x, def.defaultSpawn.z);
+      return {
+        ok: false,
+        reason: `Region "${id}" defaultSpawn distance (${dist.toFixed(3)}) exceeds arenaRadius (${def.arenaRadius}).`,
+      };
+    }
+    if (typeof def.defaultYaw !== 'number' || !Number.isFinite(def.defaultYaw)) {
+      return { ok: false, reason: `Region "${id}" requires a finite defaultYaw.` };
+    }
 
     const seenConnIds = new Set<string>();
     for (let i = 0; i < def.connections.length; i++) {
       const conn = def.connections[i];
-      const connId = typeof conn.id === 'string' ? conn.id.trim() : '';
+      const connId = typeof conn?.id === 'string' ? conn.id.trim() : '';
       if (!connId || seenConnIds.has(connId)) {
-        return { ok: false, reason: `Region "${id}" has an invalid or duplicate connection ID "${conn.id}".` };
+        return { ok: false, reason: `Region "${id}" has an invalid or duplicate connection ID "${conn?.id}".` };
       }
       seenConnIds.add(connId);
+      const targetId = typeof conn.targetRegionId === 'string' ? conn.targetRegionId.trim() : '';
+      if (!targetId) {
+        return { ok: false, reason: `Connection "${connId}" in region "${id}" requires a non-empty targetRegionId.` };
+      }
       if (
         !RegionManager.isFiniteVec3(conn.entrancePosition) ||
         !RegionManager.isFiniteVec3(conn.destinationSpawn) ||
@@ -71,14 +104,32 @@ export class RegionManager {
       ) {
         return { ok: false, reason: `Connection "${connId}" in region "${id}" has non-finite coordinates.` };
       }
+      if (
+        conn.interactRadius !== undefined &&
+        (typeof conn.interactRadius !== 'number' || !Number.isFinite(conn.interactRadius) || conn.interactRadius <= 0)
+      ) {
+        return { ok: false, reason: `Connection "${connId}" in region "${id}" requires a positive finite interactRadius.` };
+      }
+      const targetArenaRadius =
+        targetId === id ? def.arenaRadius : this.regions.get(targetId)?.arenaRadius;
+      if (
+        targetArenaRadius !== undefined &&
+        !RegionManager.isWithinArenaBounds(conn.destinationSpawn, targetArenaRadius)
+      ) {
+        const dist = Math.hypot(conn.destinationSpawn.x, conn.destinationSpawn.z);
+        return {
+          ok: false,
+          reason: `Connection "${connId}" destinationSpawn distance (${dist.toFixed(3)}) exceeds target region "${targetId}" arenaRadius (${targetArenaRadius}).`,
+        };
+      }
     }
 
     const seenPointIds = new Set<string>();
     for (let i = 0; i < def.explorationPoints.length; i++) {
       const pt = def.explorationPoints[i];
-      const ptId = typeof pt.id === 'string' ? pt.id.trim() : '';
+      const ptId = typeof pt?.id === 'string' ? pt.id.trim() : '';
       if (!ptId || seenPointIds.has(ptId)) {
-        return { ok: false, reason: `Region "${id}" has an invalid or duplicate exploration point ID "${pt.id}".` };
+        return { ok: false, reason: `Region "${id}" has an invalid or duplicate exploration point ID "${pt?.id}".` };
       }
       if (pt.regionId !== id) {
         return {
@@ -89,6 +140,12 @@ export class RegionManager {
       if (!RegionManager.isFiniteVec3(pt.position)) {
         return { ok: false, reason: `Exploration point "${ptId}" in region "${id}" has non-finite position.` };
       }
+      if (
+        pt.interactRadius !== undefined &&
+        (typeof pt.interactRadius !== 'number' || !Number.isFinite(pt.interactRadius) || pt.interactRadius <= 0)
+      ) {
+        return { ok: false, reason: `Exploration point "${ptId}" in region "${id}" requires a positive finite interactRadius.` };
+      }
       seenPointIds.add(ptId);
     }
 
@@ -97,6 +154,38 @@ export class RegionManager {
       this.unlockedIds.add(id);
     }
     return { ok: true };
+  }
+
+  /**
+   * Validates all registered region connections (including forward-referenced targets)
+   * against their target region existence and inclusive arenaRadius bounds.
+   */
+  validateConnections(): { ok: boolean; errors: string[] } {
+    const errors: string[] = [];
+    for (const def of this.regions.values()) {
+      for (let i = 0; i < def.connections.length; i++) {
+        const conn = def.connections[i];
+        const target = this.regions.get(conn.targetRegionId);
+        if (!target) {
+          errors.push(
+            `Connection "${conn.id}" in "${def.id}" references unknown target region "${conn.targetRegionId}".`,
+          );
+          continue;
+        }
+        if (!RegionManager.isWithinArenaBounds(conn.destinationSpawn, target.arenaRadius)) {
+          const dist = RegionManager.isFiniteVec3(conn.destinationSpawn)
+            ? Math.hypot(conn.destinationSpawn.x, conn.destinationSpawn.z).toFixed(3)
+            : 'non-finite';
+          errors.push(
+            `Connection "${conn.id}" destinationSpawn (${dist}) violates target region "${target.id}" arenaRadius (${target.arenaRadius}).`,
+          );
+        }
+        if (typeof conn.destinationYaw !== 'number' || !Number.isFinite(conn.destinationYaw)) {
+          errors.push(`Connection "${conn.id}" in "${def.id}" has non-finite destinationYaw.`);
+        }
+      }
+    }
+    return { ok: errors.length === 0, errors };
   }
 
   getAllExplorationPointIds(): Set<string> {

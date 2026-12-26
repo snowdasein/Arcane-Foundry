@@ -109,6 +109,15 @@
 - Updated `RegionWorldRenderer` disposal to call `accentLight.dispose?.()` and release animation reference arrays while preserving shared `ProceduralTextureBundle` ownership.
 - Added `src/tests/phase10_stage1_1.test.ts` (13 regression tests; 130/130 total passing). `npm run lint` runs TypeScript validation (`tsc --noEmit`) only.
 
+## Phase 10 / Stage 1.2 — Transition Integrity, Spawn Validation & Regression Closure (Completed)
+
+- **Transition validation rules (`WorldManager.transitionToRegion()`)**: When `connectionId` is provided, it must be non-empty, exist on the **active source region**, and satisfy `connection.targetRegionId === requestedRegionId`. Invalid, cross-source, or mismatched connections fail before lock checks, state mutation, event emission (including `region_locked_denied`), or persistence. Direct transitions without `connectionId` remain supported.
+- **Spawn bounds convention (`RegionManager.isWithinArenaBounds()`)**: Inclusive radial circle centered at `(0, 0)` where `x, y, z` are finite, `arenaRadius` is positive and finite, and `Math.hypot(x, z) <= arenaRadius` (matching `src/player/state.ts` radial clamping). `RegionManager.register()` validates `defaultSpawn`, `defaultYaw`, optional `interactRadius`, self-connections, and connections to already-registered targets against the **target** region's bounds without partial registration or unlock. `RegionManager.validateConnections()` checks forward-referenced connections across all registered regions. `transitionToRegion()` rejects non-finite or out-of-bounds spawns directly with no silent clamping or fallback bypass.
+- **Interaction validation rules (`WorldManager.interactWith()` / `interactNearest()`)**: `interactWith(target)` authoritatively verifies the active region is unlocked, `target.regionId === currentRegionId`, and a matching live interactable `(id, kind, regionId)` is registered in the active region, then dispatches that authoritative definition through `InteractionFramework.interact()` (preserving re-entrancy locking). `interactNearest()` delegates to `interactWith()` and clears stale `nearbyInteractable` references on rejection.
+- **Files modified**: `src/world-exploration/RegionManager.ts`, `src/world-exploration/WorldManager.ts`, `src/tests/phase10_stage1_2.test.ts`, `package.json`, `README.md`, `ROADMAP.md`.
+- **Tests**: Added `src/tests/phase10_stage1_2.test.ts` (14 tests covering T1–T6 transitions, S1–S8 spawn bounds/registration/authored-content checks, and I1–I7 direct stale/cross-region/locked/unknown/forged/re-entrant interactions). Total suite: `npm test` **144/144 passed** (exit 0), `npm run lint` (`tsc --noEmit` only, no ESLint) **0 errors** (exit 0), `npm run build` (`vite build`) **succeeded** (exit 0).
+- **Limitations**: No `.git` metadata inside the workspace container; physical Android browser and live desktop browser interactive walkthroughs were not executed in this environment.
+
 ## Phase 10 / Stage 2+ — World Content Expansion (Planned)
 
 - Full region detail passes for Ember Foundry, Frostspire Ridge, Sunken Observatory, and Obsidian Citadel (currently foundational environments).

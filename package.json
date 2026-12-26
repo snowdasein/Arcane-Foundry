@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/tests/foundation.test.ts src/tests/movement.test.ts src/tests/magic.test.ts src/tests/phase4.test.ts src/tests/phase5.test.ts src/tests/phase6.test.ts src/tests/phase7.test.ts src/tests/phase8.test.ts src/tests/phase9.test.ts src/tests/phase10_stage0.test.ts src/tests/phase10_stage1.test.ts src/tests/phase10_stage1_1.test.ts"
+    "test": "tsx --test src/tests/foundation.test.ts src/tests/movement.test.ts src/tests/magic.test.ts src/tests/phase4.test.ts src/tests/phase5.test.ts src/tests/phase6.test.ts src/tests/phase7.test.ts src/tests/phase8.test.ts src/tests/phase9.test.ts src/tests/phase10_stage0.test.ts src/tests/phase10_stage1.test.ts src/tests/phase10_stage1_1.test.ts src/tests/phase10_stage1_2.test.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

@@ -1,0 +1,235 @@
+ARCANE FOUNDRY — PHASE 10 — STAGE 1.2 Transition Integrity, Spawn
+Validation & Regression Closure
+
+Continue developing the EXISTING Arcane Foundry project in the current
+repository and branch.
+
+Repository: snowdasein/Arcane-Foundry Current baseline commit:
+6563bf3ad09ec0807eca8ded07a133f7ded71e54 Current state: Phase 1–9
+implemented; Phase 10 Stage 1 and Stage 1.1 implemented.
+
+This is a narrowly scoped corrective stage. Do not restart, replace,
+restructure, or rewrite the project. Do not begin Stage 2.
+
+================================================== 1. NON-NEGOTIABLE
+PRESERVATION RULES ==================================================
+
+-   Preserve the existing React, TypeScript, Vite, and Three.js
+    architecture.
+-   Preserve all Phase 1–9 systems and the Phase 10 Stage 1 / Stage 1.1
+    implementation.
+-   Do not alter combat balance, spell behavior, enemy behavior, boss
+    mechanics, progression balance, rewards, inventory, or save
+    semantics unless a directly related regression requires a minimal
+    fix.
+-   Do not introduce multiplayer.
+-   Do not add NPC systems, quests, puzzles, collectibles, new regions,
+    or Stage 2 content.
+-   Do not replace existing systems with mock implementations or
+    test-only shortcuts.
+-   Keep desktop browser and Android browser compatibility.
+-   Make the smallest safe changes that fully address the findings
+    below.
+
+================================================== 2. FIX: TRANSITION
+CONNECTION / DESTINATION MISMATCH
+==================================================
+
+Audit WorldManager.transitionToRegion().
+
+Finding: When a connectionId is supplied, the method locates a
+connection by ID but does not reliably verify that the connection’s
+targetRegionId equals the requested destination region.
+
+Required behavior: - If connectionId is supplied, resolve that
+connection only from the current active region’s registered
+connections. - Verify that the connection exists. - Verify that
+connection.targetRegionId === requestedRegionId. - Verify that the
+destination region exists and is unlocked. - If any validation fails,
+reject the transition before changing ANY world state. - A rejected
+transition must not change: - currentRegionId - unlocked or visited
+region IDs - discovered point IDs - region flags - nearby interactable
+state, unless clearing it is explicitly required by an already-existing
+documented invariant - persisted save data - emitted success/transition
+events - Return a clear failure reason identifying the invalid
+connection or destination mismatch. - Do not silently use a connection’s
+spawn coordinates for a different requested destination. - Preserve
+valid direct transitions if the existing API intentionally supports
+them. - Preserve valid connection-based transitions and their intended
+spawn/yaw behavior.
+
+Add regression tests for: 1. Valid connection + matching destination
+succeeds. 2. Valid connection + mismatched requested destination is
+rejected. 3. Unknown connection ID is rejected. 4. Connection belonging
+to a different source region is rejected. 5. Rejected transitions leave
+a before/after world snapshot identical and do not save or emit success
+events. 6. Locked and unknown destinations remain rejected without
+partial mutation.
+
+================================================== 3. FIX: SPAWN
+VALIDATION AND BOUNDS ==================================================
+
+Audit RegionManager.register() and WorldManager.transitionToRegion().
+
+Finding: defaultSpawn is checked for finite coordinates, but
+registration does not ensure it lies within the region’s playable
+bounds. Transition fallback behavior must not permit an invalid spawn to
+bypass bounds validation.
+
+Required behavior: - Define and consistently use the project’s existing
+region-bound convention. Do not invent a conflicting coordinate
+system. - Validate each region’s defaultSpawn against its own
+arenaRadius (or the existing documented playable-bound rule). - Validate
+every connection’s destinationSpawn against the target region’s bounds,
+not the source region’s bounds. - Ensure validation handles negative
+coordinates, boundary values, NaN, Infinity, and malformed data. - Use
+the same boundary convention consistently (strictly inside or inclusive
+at the edge); document it and test it. - Reject malformed region
+registrations cleanly, without partially registering a region or
+changing unlock state. - A transition must never succeed with a
+non-finite or out-of-bounds spawn. - If a fallback to defaultSpawn is
+retained, validate it against the destination region before accepting
+the transition. - Do not clamp invalid authored spawn coordinates
+silently unless clamping is already an explicit project convention.
+Prefer rejecting invalid configuration with a useful reason. - Confirm
+that all five existing region definitions satisfy the rules: Sanctum
+Courtyard, Ember Foundry, Frostspire Ridge, Sunken Observatory, and
+Obsidian Citadel. - Preserve current intended spawn positions wherever
+they are valid.
+
+Add regression tests for: 1. Valid default spawn inside region bounds.
+2. Default spawn outside region bounds rejected. 3. Valid connection
+spawn inside the target region bounds. 4. Connection spawn outside
+target bounds rejected. 5. Non-finite spawn coordinates rejected. 6.
+Exact boundary behavior. 7. Invalid registration does not leave a
+partially registered region or unlock it. 8. Every existing authored
+connection has a valid target and in-bounds destination spawn.
+
+================================================== 4. FIX: TEST THE
+STALE-INTERACTION SCENARIO DIRECTLY
+==================================================
+
+Audit InteractionFramework, WorldManager.interactNearest(), and the
+Stage 1.1 interaction tests.
+
+Finding: The existing test changes regions and verifies that the nearby
+interactable is cleared. It does not directly prove that
+interactNearest() rejects a stale interactable from a previous region if
+such a target reaches that method.
+
+Required behavior: - Ensure interactNearest() only interacts with a
+target belonging to the current active region. - Ensure unknown or stale
+targets cannot trigger handlers, discovery, rewards, persistence, or
+success events. - Ensure the validation is enforced in the authoritative
+world-management layer, not only by the UI or nearby-target selection. -
+Preserve valid interactions in the active region. - Preserve the
+existing re-entrancy protection.
+
+Add direct regression tests: 1. Active-region target is accepted and
+invokes its handler once. 2. Target from a previous region is rejected
+after transition. 3. Target from another unlocked region is rejected. 4.
+Target from a locked region is rejected. 5. Unknown target ID is
+rejected. 6. Rejected interactions do not mutate discovery, region
+state, rewards, saves, or success events. 7. Re-entrant interaction
+remains rejected.
+
+Tests must invoke the relevant public interaction path directly. Do not
+substitute a test that only checks that the UI prompt disappeared.
+
+================================================== 5. REGRESSION REVIEW
+==================================================
+
+Review the changes against the existing Phase 10 Stage 1 and Stage 1.1
+behavior.
+
+Verify: - Initial region and initial spawn remain valid. - Valid region
+transitions remain bidirectional where configured. - Locked regions
+cannot be entered. - Invalid region IDs cannot mutate state. - Discovery
+remains restricted to the current active region. - Duplicate discovery
+remains idempotent. - Discovery rewards and unlock evaluation are not
+duplicated. - World persistence remains isolated from progression
+persistence. - Future schema versions remain protected from overwrite. -
+Failed storage writes remain retryable. - Region renderer disposal does
+not dispose shared texture resources. - Region transitions clean up
+region-owned geometries/materials and interaction objects. - Boss arena
+entry/exit continues to work and does not corrupt the current
+exploration region. - Desktop keyboard/mouse and Android touch
+interaction remain functional. - No regressions are introduced in
+movement, camera, spells, elemental mastery, enemies, bosses, rewards,
+inventory, progression, or existing saves.
+
+Do not claim runtime verification for any scenario that was only
+inspected statically or covered by a unit test.
+
+================================================== 6. REQUIRED AUTOMATED
+VALIDATION ==================================================
+
+Run these commands in the actual project environment after the changes:
+
+1.  npm test
+2.  npm run lint
+3.  npm run build
+
+Requirements: - Execute each command; do not infer success from package
+scripts, test file presence, or previous reports. - Report the exact
+command and its actual exit status. - Report the actual test count and
+pass/fail totals. - If npm run lint only runs TypeScript (tsc --noEmit),
+state that explicitly. Do not describe it as a full ESLint audit. - If a
+command fails, investigate and fix the cause where it is within scope,
+then rerun the command. - Do not suppress, skip, weaken, or delete tests
+to obtain a green result. - Do not fabricate terminal output or claim a
+command ran if it did not. - If the environment cannot execute a
+command, state precisely which command could not be run and why.
+
+If the project has no reproducible CI workflow, do not invent a passing
+CI status. Report the validation environment honestly.
+
+================================================== 7. DOCUMENTATION
+==================================================
+
+Update the relevant technical documentation and ROADMAP entry for Stage
+1.2.
+
+Include: - Exact files changed. - Transition validation rules. - Spawn
+bounds convention and whether boundaries are inclusive. - Interaction
+validation rules. - New regression tests and their scenarios. - Exact
+validation commands, actual outputs or concise results, and exit
+statuses. - Any known limitations or untested behavior.
+
+Do not mark Stage 1.2 complete if any required correction or validation
+remains unresolved.
+
+================================================== 8. REQUIRED FINAL
+REPORT ==================================================
+
+Before finishing, provide a concise but technically specific report
+with:
+
+A. Findings: - Confirmed and corrected. - Confirmed but not corrected,
+with reason. - Not reproducible. - Not tested.
+
+B. Implementation: - Files changed. - Exact behavior changed. - Any
+compatibility or migration implications.
+
+C. Tests: - New tests added. - Total tests executed. - Exact pass/fail
+totals.
+
+D. Build validation: - npm test: result and exit status. - npm run lint:
+result and exit status. - npm run build: result and exit status.
+
+E. Remaining risks: - Browser runtime verification. - Android
+touch/device verification. - Any other unverified behavior.
+
+F. Git: - Commit SHA. - Commit message. - Confirm the commit is on the
+existing main branch.
+
+================================================== 9. STOP CONDITION
+==================================================
+
+Implement ONLY Phase 10 Stage 1.2.
+
+Do not begin Stage 2. Do not add NPCs, quests, puzzles, collectibles,
+new regions, or unrelated features. Do not publish a claim of completion
+until all in-scope corrections and required validation are complete.
+After the implementation and report, STOP and wait for explicit approval
+before proceeding.

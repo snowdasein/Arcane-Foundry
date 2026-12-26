@@ -2,7 +2,7 @@
 
 Real-time 3D fantasy action game centered on a customizable, player-created magic system. Built for modern web browsers with Android touchscreen devices as the primary target.
 
-## Current State (Phases 1–9 + Phase 10 Stages 0, 1 & 1.1 Complete)
+## Current State (Phases 1–9 + Phase 10 Stages 0, 1, 1.1 & 1.2 Complete)
 
 - **Phase 1 — Foundation**: React 19 + TypeScript + Vite + Three.js engine isolated outside React reconciliation, Sanctum Courtyard procedural 3D environment, WebGL capability probing & context-lost recovery, quality presets (`Performance`, `Balanced`, `High`), Web Audio synthesizer, and pooled `InstancedMesh` ambient motes.
 - **Phase 2 — Player Controller & Mobile Movement**: Fixed-timestep camera-relative locomotion (WASD, analog virtual joystick, sprint, jump, coyote time, jump buffering, collision resolution) and simultaneous multi-touch pointer-capture controls.
@@ -16,6 +16,7 @@ Real-time 3D fantasy action game centered on a customizable, player-created magi
 - **Phase 10 Stage 0 — Phase 9 Audit & Hardening**: Damage/mastery attribution tracking (`DamageAttribution.ts`), atomic reward rollback, debounced persistence flush, collision-free evolved spell IDs, and schema migration backup/future-version protection.
 - **Phase 10 Stage 1 — World Exploration Foundation**: Modular `src/world-exploration/` system with 5 distinct regions (**Sanctum Courtyard** explorable hub + foundational **Ember Foundry**, **Frostspire Ridge**, **Sunken Observatory**, **Obsidian Citadel**), seamless interactive region transitions, unique discovery tracking, reusable `InteractionFramework`, isolated `arcane_foundry.world.v1` persistence, tracked 3D resource disposal (`RegionWorldRenderer.ts`), and minimal `ExplorationOverlay`. (NPCs, quests, puzzles, and full region content passes remain planned for Stage 2+.)
 - **Phase 10 Stage 1.1 — World Exploration Audit & Hardening**: Enforced active-region discovery validation in `WorldManager.discoverPoint()`, region registration/spawn bounds validation in `RegionManager`, interaction re-entrancy & non-finite guards in `InteractionFramework`, registered-ID save validation + no-op write deduplication + dirty-state retention on storage failure (`WorldStorage`/`WorldManager`), point-light/reference cleanup in `RegionWorldRenderer`, and stale interactable clearing on boss arena entry/teardown.
+- **Phase 10 Stage 1.2 — Transition Integrity, Spawn Validation & Regression Closure**: Enforced active-source connection ownership and `targetRegionId` matching in `WorldManager.transitionToRegion()`, unified inclusive radial spawn-bounds validation (`hypot(x, z) <= arenaRadius`) across `RegionManager.register()`, `validateConnections()`, and runtime transitions (no silent clamping or fallback bypass), and introduced authoritative `WorldManager.interactWith(target)` validation routed from `interactNearest()`.
 
 ## Quick Start
 
@@ -36,7 +37,7 @@ Open `http://localhost:3000` in your browser. Append `?autostart=1` to skip dire
 - `npm run dev` — Start the Vite development server on port `3000` (`0.0.0.0`).
 - `npm run build` — Build production static assets into `dist/`.
 - `npm run lint` — TypeScript type-check only (`tsc --noEmit`; no ESLint configured).
-- `npm test` — Run all unit and integration tests (`foundation`, `movement`, `magic`, `phase4`, `phase5`, `phase6`, `phase7`, `phase8`, `phase9`, `phase10_stage0`, `phase10_stage1`, `phase10_stage1_1`).
+- `npm test` — Run all unit and integration tests (`foundation`, `movement`, `magic`, `phase4`, `phase5`, `phase6`, `phase7`, `phase8`, `phase9`, `phase10_stage0`, `phase10_stage1`, `phase10_stage1_1`, `phase10_stage1_2`).
 
 ## Documentation
 
