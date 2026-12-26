@@ -1,3 +1,4 @@
+import { DamageAttributionTracker, type DefeatAttribution } from '../combat/DamageAttribution';
 import type { WorldPoint } from '../combat/DamageTypes';
 import type { ElementId, StatusEffectType, TargetEntity } from '../magic/types';
 import { getTargetSpeedMultiplier } from '../magic/MagicEffects';
@@ -59,6 +60,7 @@ export class EnemyEntity {
   public lastDistanceToPlayer = 999;
 
   private defeatDispatched = false;
+  private readonly attribution = new DamageAttributionTracker();
   private readonly patrolScratch: WorldPoint = { x: 0, y: 0, z: 0 };
   private readonly aimScratch: WorldPoint = { x: 0, y: 0, z: 0 };
   private readonly attackOriginScratch: WorldPoint = { x: 0, y: 1.4, z: 0 };
@@ -129,12 +131,27 @@ export class EnemyEntity {
     this.target.alive = this.isAlive();
   }
 
+  getDefeatAttribution(): DefeatAttribution {
+    return this.attribution.resolveDefeatAttribution();
+  }
+
   /**
    * Routes incoming damage through EnemyDamageSystem (shared Phase 6 calculator + ShieldSystem).
    */
   applyDamage(input: EnemyDamageInput, attackerPos?: WorldPoint): EnemyDamageResult {
     const res = this.damage.applyDamage(input);
     if (!res.applied) return res;
+
+    this.attribution.record(
+      input.sourceId,
+      input.element,
+      input.category,
+      res.finalAmount,
+      Boolean(input.isPeriodic || input.category === 'dot'),
+      res.triggeredDeath,
+      input.spellId,
+      input.executionId,
+    );
 
     this.target.hitFlashTimer = input.category === 'dot' ? 0.14 : 0.24;
     this.target.lastDamageText =

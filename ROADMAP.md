@@ -74,10 +74,20 @@
 - Duplicate-safe `RewardRegistry` and `RewardProcessor` consuming Phase 7 enemy/encounter events and Phase 8 boss defeat events with persistent first-defeat boss bonuses and clear-ID deduplication across reloads.
 - Passive milestone & Unlock Token catalog (`Tidal Ward`, `Cinder Nova`, `Astral Lance`, `Void Rift`, `Pyroclasm Catalyst`, `Bastion Echo`, `Prism Focus Core`, `Tempest Vane`), isolated versioned `localStorage` persistence (`arcane_foundry.progression.v1`, v0 -> v1 migration, corruption recovery) behind a `ProgressionStorageAdapter` seam, and JSON export/import.
 - Responsive 6-tab `ProgressionMenu.tsx` (`Overview`, `Attributes`, `Skill Tree`, `Elements`, `Spells`, `Unlocks`) accessible via `K` on desktop or the **Lv** HUD button on mobile, plus dirty-flag derived-stat caching and allocation cleanup inside `BossEncounterManager.update()`.
-- Automated `src/tests/phase9.test.ts` suite integrated into `npm test` (84/84 passing).
+- Automated `src/tests/phase9.test.ts` suite integrated into `npm test` (84/84 passing at Phase 9 baseline).
+
+## Phase 10 / Stage 0 — Phase 9 Audit & Regression Hardening (Completed)
+
+- Shared allocation-free `DamageAttributionTracker` (`src/combat/DamageAttribution.ts`) recording actual lethal source, spell ID, execution ID, periodic/DoT flag, and cumulative player damage per element across `EnemyEntity` and `BossEntity`; eliminated selected-spell mastery inference on enemy kills, encounter clears, and shield absorption.
+- `ShieldSystem.absorb()` reports per-shield element breakdown; `MagicCore` stamps `spellId`/`executionId` on secondary fusion zones, chains, impact beams, and DoT ticks; training dummies (`kind === 'dummy'`) are excluded from mastery gains.
+- Atomic `ProgressionManager.grantReward()` snapshot/rollback, `firstDefeatBonusKey` persistence (`claimedFirstBonusKeys`), numeric validation before claiming IDs, and monotonic `spawnRunSequence` in `EnemySpawnSystem` across encounter resets.
+- Debounced mastery persistence (`400ms` in `GameEngine`, immediate flush on pause/`visibilitychange`/`pagehide`/`beforeunload`/teardown and discrete progression events) including cast counts, with dirty-flag retry on storage failure.
+- Collision-free `SAFE_ID_REGEX`-compliant evolved spell IDs (`<= 64` chars), clamped names (`<= 40`) & descriptions (`<= 180`), `evolutionMeta` provenance, slow-magnitude non-nerf guard, and atomic `saveCustomSpell` rollback in `GameEngine.evolveSpell()`.
+- Deep mastery sanitization, deduplicated ID arrays, `.backup` raw save preservation before migration, and non-destructive rejection of incompatible future schema versions.
+- Automated `src/tests/phase10_stage0.test.ts` regression suite integrated into `npm test` (103/103 passing).
 
 ## Phase 10 — Campaign Encounters & Content Expansion (Planned)
 
-- Encounter chain selection, arena victory summary screen, and repeatable mastery challenges.
+- World exploration systems, encounter chain selection, arena victory summary screen, and repeatable mastery challenges (not yet implemented).
 - Additional spell customization presets and unlockable arena modifiers.
 - Multiplayer and cloud account synchronization remain explicitly deferred until the single-player game loop is complete.

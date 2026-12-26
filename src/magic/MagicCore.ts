@@ -39,8 +39,25 @@ export interface PlayerCombatAdapter {
 }
 
 export interface TargetDamageAdapter {
-  onDamage: (targetId: string, amount: number, element: ElementId, sourceId: string, isPeriodic: boolean, category: 'direct' | 'area' | 'dot' | 'secondary_fusion') => { handled: boolean; finalAmount: number };
-  onStatusApplied?: (targetId: string, statusType: import('./types').StatusEffectType, element: ElementId, durationSeconds: number, magnitude: number) => void;
+  onDamage: (
+    targetId: string,
+    amount: number,
+    element: ElementId,
+    sourceId: string,
+    isPeriodic: boolean,
+    category: 'direct' | 'area' | 'dot' | 'secondary_fusion',
+    spellId?: string,
+    executionId?: number,
+  ) => { handled: boolean; finalAmount: number };
+  onStatusApplied?: (
+    targetId: string,
+    statusType: import('./types').StatusEffectType,
+    element: ElementId,
+    durationSeconds: number,
+    magnitude: number,
+    spellId?: string,
+    executionId?: number,
+  ) => void;
 }
 
 export interface CastAttemptResult {
@@ -554,6 +571,8 @@ export class MagicCore {
               this.ownerId,
               isPeriodic,
               category,
+              spell.id,
+              executionId,
             );
             if (delegated?.handled) {
               this.emit({
@@ -646,7 +665,16 @@ export class MagicCore {
                   : fx.magnitude * elMod.statusMagnitudeMult,
             }
           : fx;
-        const applied = applyStatusEffect(target, statusFx, spell.element, this.ownerId, this.nextStatusId++, powerMultiplier);
+        const applied = applyStatusEffect(
+          target,
+          statusFx,
+          spell.element,
+          this.ownerId,
+          this.nextStatusId++,
+          powerMultiplier,
+          spell.id,
+          executionId,
+        );
         if (applied) {
           if (target.id !== this.ownerId) {
             this.targetDamageAdapter?.onStatusApplied?.(
@@ -655,9 +683,18 @@ export class MagicCore {
               spell.element,
               applied.durationSeconds,
               applied.magnitude,
+              spell.id,
+              executionId,
             );
           }
-          this.emit({ kind: 'status_applied', targetId: target.id, type: applied.type, element: spell.element, spellId: spell.id });
+          this.emit({
+            kind: 'status_applied',
+            targetId: target.id,
+            type: applied.type,
+            element: spell.element,
+            spellId: spell.id,
+            executionId,
+          });
         }
       }
     }
@@ -694,13 +731,23 @@ export class MagicCore {
       const t = hitTargets[i];
       if (zoneAmount > 0) {
         const delegated = t.id !== this.ownerId
-          ? this.targetDamageAdapter?.onDamage(t.id, zoneAmount, sb.element, this.ownerId, true, 'secondary_fusion')
+          ? this.targetDamageAdapter?.onDamage(
+              t.id,
+              zoneAmount,
+              sb.element,
+              this.ownerId,
+              true,
+              'secondary_fusion',
+              spell.id,
+              executionId,
+            )
           : undefined;
         if (delegated?.handled) {
           this.emit({
             kind: 'damage',
             data: {
               executionId,
+              spellId: spell.id,
               sourceId: this.ownerId,
               targetId: t.id,
               element: sb.element,
@@ -713,6 +760,7 @@ export class MagicCore {
           });
         } else {
           const data = applyDamageToTarget(t, zoneAmount, sb.element, executionId, this.ownerId, true);
+          data.spellId = spell.id;
           this.emit({
             kind: 'damage',
             data,
@@ -735,9 +783,18 @@ export class MagicCore {
           this.ownerId,
           this.nextStatusId++,
           powerMultiplier,
+          spell.id,
+          executionId,
         );
         if (applied) {
-          this.emit({ kind: 'status_applied', targetId: t.id, type: applied.type, element: areaState.element });
+          this.emit({
+            kind: 'status_applied',
+            targetId: t.id,
+            type: applied.type,
+            element: areaState.element,
+            spellId: spell.id,
+            executionId,
+          });
         }
       }
     }
@@ -838,13 +895,23 @@ export class MagicCore {
         );
         if (chainAmount > 0) {
           const delegated = nearest.id !== this.ownerId
-            ? this.targetDamageAdapter?.onDamage(nearest.id, chainAmount, sb.element, this.ownerId, false, 'secondary_fusion')
+            ? this.targetDamageAdapter?.onDamage(
+                nearest.id,
+                chainAmount,
+                sb.element,
+                this.ownerId,
+                false,
+                'secondary_fusion',
+                spell.id,
+                executionId,
+              )
             : undefined;
           if (delegated?.handled) {
             this.emit({
               kind: 'damage',
               data: {
                 executionId,
+                spellId: spell.id,
                 sourceId: this.ownerId,
                 targetId: nearest.id,
                 element: sb.element,
@@ -857,6 +924,7 @@ export class MagicCore {
             });
           } else {
             const data = applyDamageToTarget(nearest, chainAmount, sb.element, executionId, this.ownerId, false);
+            data.spellId = spell.id;
             this.emit({
               kind: 'damage',
               data,
@@ -879,9 +947,18 @@ export class MagicCore {
             this.ownerId,
             this.nextStatusId++,
             powerMultiplier,
+            spell.id,
+            executionId,
           );
           if (applied) {
-            this.emit({ kind: 'status_applied', targetId: nearest.id, type: applied.type, element: sb.element });
+            this.emit({
+              kind: 'status_applied',
+              targetId: nearest.id,
+              type: applied.type,
+              element: sb.element,
+              spellId: spell.id,
+              executionId,
+            });
           }
         }
         currentPos = targetPos;
@@ -929,13 +1006,23 @@ export class MagicCore {
         if (primaryHit && hit.id === primaryHit.id) continue;
         if (beamAmount > 0) {
           const delegated = hit.id !== this.ownerId
-            ? this.targetDamageAdapter?.onDamage(hit.id, beamAmount, sb.element, this.ownerId, false, 'secondary_fusion')
+            ? this.targetDamageAdapter?.onDamage(
+                hit.id,
+                beamAmount,
+                sb.element,
+                this.ownerId,
+                false,
+                'secondary_fusion',
+                spell.id,
+                executionId,
+              )
             : undefined;
           if (delegated?.handled) {
             this.emit({
               kind: 'damage',
               data: {
                 executionId,
+                spellId: spell.id,
                 sourceId: this.ownerId,
                 targetId: hit.id,
                 element: sb.element,
@@ -948,6 +1035,7 @@ export class MagicCore {
             });
           } else {
             const data = applyDamageToTarget(hit, beamAmount, sb.element, executionId, this.ownerId, false);
+            data.spellId = spell.id;
             this.emit({
               kind: 'damage',
               data,
@@ -1088,13 +1176,15 @@ export class MagicCore {
     for (let i = 0; i < targets.length; i++) {
       const target = targets[i];
       tickStatusEffects(target, dt, (t, fx, amount) => {
+        const tickExecutionId = fx.executionId ?? this.nextExecutionId++;
         if (t.id === this.ownerId && this.playerCombatAdapter) {
           const finalAmt = this.playerCombatAdapter.onDamage(amount, fx.element, fx.sourceId, true);
           this.playerCombatAdapter.syncTarget(t);
           this.emit({
             kind: 'damage',
             data: {
-              executionId: this.nextExecutionId++,
+              executionId: tickExecutionId,
+              spellId: fx.spellId,
               sourceId: fx.sourceId,
               targetId: t.id,
               element: fx.element,
@@ -1108,13 +1198,23 @@ export class MagicCore {
           return;
         }
         const delegated = t.id !== this.ownerId
-          ? this.targetDamageAdapter?.onDamage(t.id, amount, fx.element, fx.sourceId, true, 'dot')
+          ? this.targetDamageAdapter?.onDamage(
+              t.id,
+              amount,
+              fx.element,
+              fx.sourceId,
+              true,
+              'dot',
+              fx.spellId,
+              tickExecutionId,
+            )
           : undefined;
         if (delegated?.handled) {
           this.emit({
             kind: 'damage',
             data: {
-              executionId: this.nextExecutionId++,
+              executionId: tickExecutionId,
+              spellId: fx.spellId,
               sourceId: fx.sourceId,
               targetId: t.id,
               element: fx.element,
@@ -1127,7 +1227,8 @@ export class MagicCore {
           });
           return;
         }
-        const data = applyDamageToTarget(t, amount, fx.element, this.nextExecutionId++, fx.sourceId, true);
+        const data = applyDamageToTarget(t, amount, fx.element, tickExecutionId, fx.sourceId, true);
+        data.spellId = fx.spellId;
         this.emit({
           kind: 'damage',
           data,

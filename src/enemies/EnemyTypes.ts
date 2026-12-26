@@ -1,3 +1,4 @@
+import type { DefeatAttribution } from '../combat/DamageAttribution';
 import type {
   CombatDamageElement,
   DamageCategory,
@@ -142,6 +143,10 @@ export interface EnemyRewardEvent {
   points: number;
   position: WorldPoint;
   timestampMs: number;
+  /** Monotonic per-spawn sequence number that does not reset on encounter resets. */
+  spawnRunSequence?: number;
+  /** Verified damage attribution for the defeat. */
+  attribution?: DefeatAttribution;
 }
 
 export interface EnemyInspectionSnapshot {
@@ -193,6 +198,9 @@ export interface EnemyDamageInput {
   element: CombatDamageElement;
   category: DamageCategory;
   sourceId: string;
+  spellId?: string;
+  executionId?: number;
+  isPeriodic?: boolean;
   ignoreArmor?: boolean;
   ignoreShield?: boolean;
   timestampMs?: number;

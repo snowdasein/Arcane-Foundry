@@ -102,6 +102,7 @@ export class PlayerDamageSystem {
           absorbed: shieldAbsorbed,
           remainingShield: this.shields.getTotal(),
           element: request.element,
+          absorbedBreakdown: shieldResult.breakdown,
           timestampMs: ts,
         });
       }

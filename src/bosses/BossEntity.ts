@@ -1,3 +1,4 @@
+import { DamageAttributionTracker, type DefeatAttribution } from '../combat/DamageAttribution';
 import { calculateCombatDamage } from '../combat/DamageCalculator';
 import type { WorldPoint } from '../combat/DamageTypes';
 import { ShieldSystem } from '../combat/ShieldSystem';
@@ -68,6 +69,7 @@ export class BossEntity {
   public introRemainingSeconds = 0;
 
   private defeatDispatched = false;
+  private readonly attribution = new DamageAttributionTracker();
   private strafeSign = 1;
   private strafeTimer = 3.2;
   private readonly aimScratch: WorldPoint = { x: 0, y: 0, z: 0 };
@@ -134,6 +136,10 @@ export class BossEntity {
     this.target.health = this.health.getCurrent();
     this.target.shield = this.shields.getTotal();
     this.target.alive = this.isAlive();
+  }
+
+  getDefeatAttribution(): DefeatAttribution {
+    return this.attribution.resolveDefeatAttribution();
   }
 
   applyDamage(input: BossDamageInput): BossDamageResult {
@@ -224,6 +230,18 @@ export class BossEntity {
           : `-${adjusted}`;
     this.target.lastDamageIsHeal = false;
     this.target.lastDamageTimer = 1.0;
+
+    const totalAppliedDamage = loss.lost + shieldAbsorbed;
+    this.attribution.record(
+      input.sourceId,
+      input.element,
+      input.category,
+      totalAppliedDamage,
+      Boolean(input.isPeriodic || input.category === 'dot'),
+      loss.died,
+      input.spellId,
+      input.executionId,
+    );
 
     if (loss.died) {
       this.handleDeath();

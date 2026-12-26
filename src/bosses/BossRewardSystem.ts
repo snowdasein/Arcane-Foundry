@@ -1,3 +1,4 @@
+import type { DefeatAttribution } from '../combat/DamageAttribution';
 import type { BossConfig, BossRewardEvent } from './BossTypes';
 
 /**
@@ -10,7 +11,11 @@ export class BossRewardSystem {
   private totalScore = 0;
   private totalDefeats = 0;
 
-  registerDefeat(config: BossConfig, encounterRunId: number): BossRewardEvent | null {
+  registerDefeat(
+    config: BossConfig,
+    encounterRunId: number,
+    attribution?: DefeatAttribution,
+  ): BossRewardEvent | null {
     const key = `${config.id}#${encounterRunId}`;
     if (this.grantedEncounterKeys.has(key)) {
       return null;
@@ -29,6 +34,7 @@ export class BossRewardSystem {
       points,
       lootTags: [...config.reward.lootTags],
       timestampMs: Date.now(),
+      attribution,
     };
   }
 

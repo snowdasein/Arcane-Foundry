@@ -28,7 +28,12 @@ export class LocalProgressionStorage implements ProgressionStorageAdapter {
     this.key = key;
   }
 
-  load(): { data: ProgressionSaveData | null; warnings: string[]; migrated: boolean } {
+  load(): {
+    data: ProgressionSaveData | null;
+    warnings: string[];
+    migrated: boolean;
+    incompatibleVersion?: boolean;
+  } {
     if (!this.storage) {
       return { data: null, warnings: [], migrated: false };
     }
@@ -48,7 +53,22 @@ export class LocalProgressionStorage implements ProgressionStorageAdapter {
       return { data: null, warnings: ['Saved progression JSON was corrupted; recovered with defaults.'], migrated: false };
     }
     const result = sanitizeAndMigrateProgressionSave(parsed);
+    if (result.incompatibleVersion) {
+      // Do NOT return overwritten defaults or mutate storage — keep original newer save intact!
+      return {
+        data: null,
+        warnings: result.warnings,
+        migrated: false,
+        incompatibleVersion: true,
+      };
+    }
     if (result.migrated) {
+      // Preserve raw pre-migration JSON before writing migrated save
+      try {
+        this.storage.setItem(`${this.key}.backup`, raw);
+      } catch {
+        // Best-effort backup; continue migration safely
+      }
       this.save(result.data);
     }
     return { data: result.data, warnings: result.warnings, migrated: result.migrated };
@@ -97,5 +117,12 @@ export function importProgressionFromJson(rawJson: string): {
     return { ok: false, errors: ['Imported JSON must be a progression object.'], warnings: [] };
   }
   const res = sanitizeAndMigrateProgressionSave(parsed);
+  if (res.incompatibleVersion) {
+    return {
+      ok: false,
+      errors: res.warnings,
+      warnings: res.warnings,
+    };
+  }
   return { ok: true, data: res.data, errors: [], warnings: res.warnings };
 }

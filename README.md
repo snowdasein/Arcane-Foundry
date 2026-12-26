@@ -33,7 +33,7 @@ Open `http://localhost:3000` in your browser. Append `?autostart=1` to skip dire
 - `npm run dev` — Start the Vite development server on port `3000` (`0.0.0.0`).
 - `npm run build` — Build production static assets into `dist/`.
 - `npm run lint` — Type-check with TypeScript (`tsc --noEmit`).
-- `npm test` — Run all unit and integration tests (`foundation`, `movement`, `magic`, `phase4`, `phase5`, `phase6`, `phase7`, `phase8`, `phase9`).
+- `npm test` — Run all unit and integration tests (`foundation`, `movement`, `magic`, `phase4`, `phase5`, `phase6`, `phase7`, `phase8`, `phase9`, `phase10_stage0`).
 
 ## Documentation
 

@@ -142,6 +142,8 @@ export function applyStatusEffect(
   sourceId: string,
   instanceId: number,
   powerMultiplier = 1,
+  spellId?: string,
+  executionId?: number,
 ): StatusEffectInstance | null {
   if (!isStatusEffectType(effect.type)) return null;
   if (!target.alive) return null;
@@ -161,7 +163,12 @@ export function applyStatusEffect(
       case 'refresh':
         existing.remainingSeconds = duration;
         existing.durationSeconds = duration;
-        existing.magnitude = Math.max(existing.magnitude, scaledMagnitude);
+        if (scaledMagnitude >= existing.magnitude) {
+          existing.magnitude = scaledMagnitude;
+          existing.sourceId = sourceId;
+          if (spellId !== undefined) existing.spellId = spellId;
+          if (executionId !== undefined) existing.executionId = executionId;
+        }
         recomputeTargetShield(target);
         return existing;
       case 'replace_stronger':
@@ -169,6 +176,9 @@ export function applyStatusEffect(
           existing.magnitude = scaledMagnitude;
           existing.remainingSeconds = duration;
           existing.durationSeconds = duration;
+          existing.sourceId = sourceId;
+          if (spellId !== undefined) existing.spellId = spellId;
+          if (executionId !== undefined) existing.executionId = executionId;
         }
         recomputeTargetShield(target);
         return existing;
@@ -177,6 +187,9 @@ export function applyStatusEffect(
         existing.magnitude += scaledMagnitude;
         existing.remainingSeconds = duration;
         existing.durationSeconds = duration;
+        existing.sourceId = sourceId;
+        if (spellId !== undefined) existing.spellId = spellId;
+        if (executionId !== undefined) existing.executionId = executionId;
         recomputeTargetShield(target);
         return existing;
     }
@@ -187,6 +200,8 @@ export function applyStatusEffect(
     type: effect.type,
     element,
     sourceId,
+    spellId,
+    executionId,
     remainingSeconds: duration,
     durationSeconds: duration,
     magnitude: scaledMagnitude,

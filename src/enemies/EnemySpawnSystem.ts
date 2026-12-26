@@ -82,6 +82,8 @@ export class EnemySpawnSystem {
   private encounterActive = false;
   private encounterName = '';
   private spawnPointCursor = 0;
+  private nextSpawnRunSeq = 1;
+  private readonly spawnSeqByEnemyId = new Map<string, number>();
 
   constructor(options?: { maxActiveEnemies?: number; projectilePoolSize?: number }) {
     const requested = options?.maxActiveEnemies ?? MAX_ACTIVE_ENEMIES_HARD_CAP;
@@ -160,6 +162,7 @@ export class EnemySpawnSystem {
     if (!this.registry.register(enemy)) {
       return null;
     }
+    this.spawnSeqByEnemyId.set(enemy.id, this.nextSpawnRunSeq++);
     magicCore?.registerTarget(enemy.target);
     this.emit({
       type: 'enemy_spawned',
@@ -386,6 +389,8 @@ export class EnemySpawnSystem {
             points: en.config.rewardPoints,
             position: { ...en.position },
             timestampMs: Date.now(),
+            spawnRunSequence: this.spawnSeqByEnemyId.get(en.id),
+            attribution: en.getDefeatAttribution(),
           };
           if (this.loot.registerDefeat(reward)) {
             this.emit({ type: 'enemy_defeated', enemyId: en.id, archetypeId: en.config.id, position: { ...en.position } });
@@ -530,6 +535,7 @@ export class EnemySpawnSystem {
     this.encounterActive = false;
     this.encounterName = '';
     this.spawnPointCursor = 0;
+    this.spawnSeqByEnemyId.clear();
   }
 
   reset(magicCore?: MagicCore): void {

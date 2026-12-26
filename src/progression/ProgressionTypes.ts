@@ -106,6 +106,8 @@ export interface SpellMasteryEntry {
   element: ElementId;
   isCustom: boolean;
   isFused: boolean;
+  isEvolved?: boolean;
+  evolutionBaseSpellId?: string;
   archetype: SpellEvolutionArchetype;
   level: number;
   xp: number;
@@ -179,6 +181,8 @@ export interface RewardSourcePayload {
   element?: ElementId;
   skillPoints?: number;
   unlockTokens?: number;
+  /** When false, rewardId is treated as globally unique across runs/reloads. Defaults to true for scoped encounter/enemy/boss runs. */
+  repeatable?: boolean;
   firstDefeatBonusKey?: string;
   firstDefeatBonusXp?: number;
   firstDefeatSkillPoints?: number;
@@ -223,6 +227,7 @@ export interface ProgressionSaveData {
   claimedRewardIds: string[];
   firstDefeatBossIds: string[];
   clearedEncounterIds: string[];
+  claimedFirstBonusKeys?: string[];
   stats: {
     enemiesDefeated: number;
     bossesDefeated: number;
@@ -234,7 +239,12 @@ export interface ProgressionSaveData {
 }
 
 export interface ProgressionStorageAdapter {
-  load(): { data: ProgressionSaveData | null; warnings: string[]; migrated: boolean };
+  load(): {
+    data: ProgressionSaveData | null;
+    warnings: string[];
+    migrated: boolean;
+    incompatibleVersion?: boolean;
+  };
   save(data: ProgressionSaveData): boolean;
   clear(): void;
 }

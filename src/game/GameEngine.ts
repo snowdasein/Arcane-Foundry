@@ -120,7 +120,7 @@ export class GameEngine {
     maxActiveEnemies: ENEMY_QUALITY_LIMITS.medium,
   });
   public readonly bossManager = new BossEncounterManager();
-  public readonly progression = new ProgressionManager();
+  public readonly progression = new ProgressionManager({ persistDebounceMs: 400 });
 
   private renderer: THREE.WebGLRenderer | null = null;
   private scene: THREE.Scene | null = null;
@@ -248,6 +248,7 @@ export class GameEngine {
   private resizeObserver: ResizeObserver | null = null;
   private readonly handleResizeBound: () => void;
   private readonly handleVisibilityBound: () => void;
+  private readonly handlePageHideBound: () => void;
   private readonly handleBlurBound: () => void;
   private readonly handleKeyDownBound: (e: KeyboardEvent) => void;
   private readonly handleKeyUpBound: (e: KeyboardEvent) => void;
@@ -263,7 +264,11 @@ export class GameEngine {
     this.handleResizeBound = () => this.syncViewportSize();
     this.handleVisibilityBound = () => {
       this.clearAllInputs();
+      this.progression.flushPendingPersistence();
       this.lastTimestampMs = performance.now();
+    };
+    this.handlePageHideBound = () => {
+      this.progression.flushPendingPersistence();
     };
     this.handleBlurBound = () => {
       this.clearAllInputs();
@@ -443,11 +448,19 @@ export class GameEngine {
   evolveSpell(spellId: string): { ok: boolean; evolvedSpell?: SpellDefinition; errors: string[] } {
     const baseSpell = this.magicCore.registry.get(spellId);
     if (!baseSpell) return { ok: false, errors: ['Spell not found in registry.'] };
-    const res = this.progression.evolveSpell(baseSpell);
+    const existingIds = this.magicCore.listSpells().map((s) => s.id);
+    const prevSave = this.progression.toSaveData();
+    const res = this.progression.evolveSpell(baseSpell, existingIds);
     if (!res.ok || !res.evolvedSpell) return { ok: false, errors: res.errors };
-    // Register and persist evolved spell safely as a new entry without overwriting the original spell
+    // Persist evolved spell safely before mutating live registry; never overwrite the original spell
+    const saved = saveCustomSpell(res.evolvedSpell);
+    if (!saved.ok) {
+      this.progression.hydrateFromSave(prevSave);
+      this.progression.saveNow();
+      return { ok: false, errors: saved.errors.length ? saved.errors : ['Failed to save evolved spell.'] };
+    }
+    this.savedCustomSpells = saved.spells;
     this.magicCore.registry.register(res.evolvedSpell);
-    saveCustomSpell(res.evolvedSpell);
     this.spellsVersion += 1;
     this.audio.playStartChime();
     this.emitSnapshot();
@@ -1193,6 +1206,7 @@ export class GameEngine {
     if (this.state !== 'playing') return;
     this.clearAllInputs();
     this.exitPointerLock();
+    this.progression.flushPendingPersistence();
     this.audio.playUiTick(390);
     this.setState(transitionState(this.state, 'paused'));
   }
@@ -1567,7 +1581,7 @@ export class GameEngine {
 
       // Route non-player spell hits & status applications to active BossEntity or EnemyEntity instances
       this.magicCore.setTargetDamageAdapter({
-        onDamage: (targetId, amount, element, sourceId, _isPeriodic, category) => {
+        onDamage: (targetId, amount, element, sourceId, isPeriodic, category, spellId, executionId) => {
           const boss = this.bossManager.registry.getByTargetId(targetId);
           if (boss) {
             const bRes = boss.applyDamage({
@@ -1575,6 +1589,9 @@ export class GameEngine {
               element,
               category,
               sourceId,
+              spellId,
+              executionId,
+              isPeriodic,
             });
             if (bRes.brokeShield) {
               this.audio.playShieldBreak();
@@ -1597,6 +1614,9 @@ export class GameEngine {
               element,
               category,
               sourceId,
+              spellId,
+              executionId,
+              isPeriodic,
             },
             this.playerState.position,
           );
@@ -1649,8 +1669,7 @@ export class GameEngine {
       this.unsubEnemyEvents?.();
       this.unsubEnemyEvents = this.enemySpawns.onEvent((ev) => {
         if (ev.type === 'reward_granted' && ev.reward) {
-          const activeEl = this.magicCore.getSelectedSpell()?.element ?? 'arcane';
-          this.progression.processEnemyDefeat(ev.reward, activeEl);
+          this.progression.processEnemyDefeat(ev.reward);
         } else if (ev.type === 'enemy_defeated') {
           this.hitFeedbackLabelText = 'ENEMY DEFEATED';
           this.hitFeedbackLabelTimer = 1.15;
@@ -1659,12 +1678,10 @@ export class GameEngine {
           this.emitSnapshot();
         } else if (ev.type === 'encounter_cleared') {
           this.encounterClearRunCounter += 1;
-          const activeEl = this.magicCore.getSelectedSpell()?.element ?? 'arcane';
           this.progression.processEncounterComplete(
             (ev.encounterName || 'sanctum_skirmish').toLowerCase().replace(/\s+/g, '_'),
             ev.encounterName || 'Sanctum Skirmish',
             this.encounterClearRunCounter,
-            activeEl,
           );
           this.hitFeedbackLabelText = 'ENCOUNTER CLEARED';
           this.hitFeedbackLabelTimer = 2.1;
@@ -1721,8 +1738,6 @@ export class GameEngine {
           }
           if (ev.shieldAbsorbed > 0) {
             this.shieldFlashAlpha = Math.max(this.shieldFlashAlpha, hadOnlyShield ? 0.65 : 0.4);
-            const activeEl = this.magicCore.getSelectedSpell()?.element ?? 'earth';
-            this.progression.recordShieldAbsorb(activeEl, ev.shieldAbsorbed);
           }
           let lateralSign = 1;
           if (ev.origin && this.cameraController) {
@@ -1751,6 +1766,15 @@ export class GameEngine {
           }
           this.cameraController?.triggerDamageImpact(ev.healthLost > 0 ? intensity : intensity * 0.45, lateralSign);
           this.audio.playDamage(intensity, hadOnlyShield);
+        } else if (ev.type === 'shield_absorbed') {
+          if (ev.absorbedBreakdown && ev.absorbedBreakdown.length > 0) {
+            for (let i = 0; i < ev.absorbedBreakdown.length; i++) {
+              const part = ev.absorbedBreakdown[i];
+              if (part.element !== 'physical' && part.amount > 0) {
+                this.progression.recordShieldAbsorb(part.element, part.amount);
+              }
+            }
+          }
         } else if (ev.type === 'shield_broken') {
           this.shieldFlashAlpha = 0.95;
           this.hitFeedbackLabelText = 'SHIELD BROKEN';
@@ -1776,18 +1800,20 @@ export class GameEngine {
           this.progression.recordSpellCast(ev.spell);
         } else if (ev.kind === 'damage') {
           const spell = ev.data.spellId ? this.magicCore.registry.get(ev.data.spellId) : undefined;
+          const target = this.magicCore.getTarget(ev.data.targetId);
           if (spell && ev.data.finalAmount > 0) {
             if (ev.data.isHealing) {
               this.progression.recordEffectiveHeal(spell, ev.data.finalAmount);
-            } else if (ev.data.targetId !== 'player') {
+            } else if (ev.data.targetId !== 'player' && target?.kind !== 'dummy') {
               this.progression.recordSpellHit(spell, ev.data.finalAmount);
             }
           }
         } else if (ev.kind === 'status_applied') {
           const spell = ev.spellId ? this.magicCore.registry.get(ev.spellId) : undefined;
+          const target = this.magicCore.getTarget(ev.targetId);
           if (ev.type === 'shield' && spell && ev.amount) {
             this.progression.recordShieldGrant(spell, ev.amount);
-          } else if (ev.targetId !== 'player') {
+          } else if (ev.targetId !== 'player' && target?.kind !== 'dummy') {
             this.progression.recordStatusApplied(spell, ev.element);
           }
         } else if (ev.kind === 'impact') {
@@ -1823,6 +1849,8 @@ export class GameEngine {
       // Listen for viewport resize, Android orientation changes, pointer lock, and keyboard inputs
       window.addEventListener('resize', this.handleResizeBound);
       window.addEventListener('orientationchange', this.handleResizeBound);
+      window.addEventListener('pagehide', this.handlePageHideBound);
+      window.addEventListener('beforeunload', this.handlePageHideBound);
       window.addEventListener('blur', this.handleBlurBound);
       window.addEventListener('keydown', this.handleKeyDownBound);
       window.addEventListener('keyup', this.handleKeyUpBound);
@@ -2175,8 +2203,11 @@ export class GameEngine {
   private teardownScene(): void {
     this.stopLoop();
     this.exitPointerLock();
+    this.progression.flushPendingPersistence();
     window.removeEventListener('resize', this.handleResizeBound);
     window.removeEventListener('orientationchange', this.handleResizeBound);
+    window.removeEventListener('pagehide', this.handlePageHideBound);
+    window.removeEventListener('beforeunload', this.handlePageHideBound);
     window.removeEventListener('blur', this.handleBlurBound);
     window.removeEventListener('keydown', this.handleKeyDownBound);
     window.removeEventListener('keyup', this.handleKeyUpBound);

@@ -44,6 +44,7 @@ export type CombatEvent =
       absorbed: number;
       remainingShield: number;
       element: CombatDamageElement;
+      absorbedBreakdown?: readonly { element: CombatDamageElement; amount: number; sourceId: string }[];
       timestampMs: number;
     }
   | {

@@ -1,3 +1,4 @@
+import type { DefeatAttribution } from '../combat/DamageAttribution';
 import type {
   CombatDamageElement,
   DamageCategory,
@@ -238,6 +239,8 @@ export interface BossRewardEvent {
   points: number;
   lootTags: readonly string[];
   timestampMs: number;
+  /** Verified damage attribution for the defeat. */
+  attribution?: DefeatAttribution;
 }
 
 export interface BossHudSnapshot {
@@ -278,6 +281,9 @@ export interface BossDamageInput {
   element: CombatDamageElement;
   category: DamageCategory;
   sourceId: string;
+  spellId?: string;
+  executionId?: number;
+  isPeriodic?: boolean;
   ignoreArmor?: boolean;
   ignoreShield?: boolean;
   timestampMs?: number;

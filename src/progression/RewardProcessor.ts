@@ -12,17 +12,27 @@ export class RewardProcessor {
   fromEnemyDefeat(
     event: EnemyRewardEvent,
     sessionRunNonce: string,
-    activeElement: ElementId,
+    fallbackElement?: ElementId,
   ): RewardSourcePayload {
     const cfg = ENEMY_REWARDS[event.archetypeId] ?? { xp: 40, masteryXp: 16, skillPoints: 0 };
+    const attributedElement = event.attribution
+      ? event.attribution.isPlayerKill
+        ? event.attribution.element
+        : undefined
+      : fallbackElement;
+    const seqSuffix =
+      typeof event.spawnRunSequence === 'number' && Number.isFinite(event.spawnRunSequence)
+        ? `:r${Math.floor(event.spawnRunSequence)}`
+        : '';
     return {
-      rewardId: `enemy:${sessionRunNonce}:${event.enemyId}`,
+      rewardId: `enemy:${sessionRunNonce}:${event.enemyId}${seqSuffix}`,
       sourceType: cfg.isElite ? 'elite' : 'enemy',
       label: event.enemyName,
       xp: cfg.xp,
-      masteryXp: cfg.masteryXp,
-      element: activeElement,
+      masteryXp: attributedElement ? cfg.masteryXp : 0,
+      element: attributedElement,
       skillPoints: cfg.skillPoints,
+      repeatable: true,
       enemyArchetypeId: event.archetypeId,
       timestampMs: event.timestampMs,
     };
@@ -32,15 +42,16 @@ export class RewardProcessor {
     encounterId: string,
     encounterName: string,
     sessionRunNonce: string,
-    activeElement: ElementId,
+    _ignoredActiveElement?: ElementId,
   ): RewardSourcePayload {
     return {
       rewardId: `encounter:${sessionRunNonce}:${encounterId}`,
       sourceType: 'encounter',
       label: `${encounterName} Cleared`,
       xp: ENCOUNTER_REWARDS.sanctum_skirmish.xp,
-      masteryXp: ENCOUNTER_REWARDS.sanctum_skirmish.masteryXp,
-      element: activeElement,
+      masteryXp: 0,
+      element: undefined,
+      repeatable: true,
       firstDefeatBonusKey: `encounter_first:${encounterId}`,
       firstDefeatBonusXp: ENCOUNTER_REWARDS.sanctum_skirmish.firstClearBonusXp,
       firstDefeatUnlockTokens: ENCOUNTER_REWARDS.sanctum_skirmish.firstClearTokens,
@@ -51,13 +62,19 @@ export class RewardProcessor {
 
   fromBossDefeat(event: BossRewardEvent, sessionRunNonce: string): RewardSourcePayload {
     const cfg = BOSS_REWARDS[event.bossId];
+    const attributedElement = event.attribution
+      ? event.attribution.isPlayerKill
+        ? event.attribution.element
+        : undefined
+      : cfg.element;
     return {
       rewardId: `boss:${sessionRunNonce}:${event.rewardId}`,
       sourceType: 'boss',
       label: `${event.bossName} Defeated`,
       xp: cfg.xp,
-      masteryXp: cfg.masteryXp,
-      element: cfg.element,
+      masteryXp: attributedElement ? cfg.masteryXp : 0,
+      element: attributedElement,
+      repeatable: true,
       firstDefeatBonusKey: `boss_first:${event.bossId}`,
       firstDefeatBonusXp: cfg.firstDefeatBonusXp,
       firstDefeatSkillPoints: cfg.firstDefeatSkillPoints,

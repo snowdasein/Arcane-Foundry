@@ -166,6 +166,14 @@ export interface SpellFusionMetadata {
   generation: number;
 }
 
+export interface SpellEvolutionMetadata {
+  baseSpellId: string;
+  baseSpellName: string;
+  rootSpellId: string;
+  tier: number;
+  archetype: 'precision' | 'sustained' | 'defensive' | 'tactical';
+}
+
 export interface SpellDefinition {
   id: string;
   name: string;
@@ -182,6 +190,7 @@ export interface SpellDefinition {
   elementalComposition?: readonly ElementalCompositionEntry[];
   secondaryBehavior?: SecondaryFusionDelivery;
   fusionMeta?: SpellFusionMetadata;
+  evolutionMeta?: SpellEvolutionMetadata;
   version: number;
 }
 
@@ -284,6 +293,8 @@ export interface StatusEffectInstance {
   type: StatusEffectType;
   element: ElementId;
   sourceId: string;
+  spellId?: string;
+  executionId?: number;
   remainingSeconds: number;
   durationSeconds: number;
   magnitude: number;
@@ -319,7 +330,7 @@ export type MagicEventPayload =
   | { kind: 'cast_denied'; spellId: string; reason: 'invalid' | 'mana' | 'cooldown' | 'not_found' }
   | { kind: 'impact'; element: ElementId; position: Vec3Mutable; radius: number; isExplosion: boolean }
   | { kind: 'damage'; data: DamageData; position: Vec3Mutable }
-  | { kind: 'status_applied'; targetId: string; type: StatusEffectType; element: ElementId; spellId?: string; amount?: number }
+  | { kind: 'status_applied'; targetId: string; type: StatusEffectType; element: ElementId; spellId?: string; executionId?: number; amount?: number }
   | { kind: 'targets_reset' };
 
 // --- Preserved Phase 1 Compatibility Aliases ---

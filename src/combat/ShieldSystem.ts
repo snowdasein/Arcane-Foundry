@@ -5,10 +5,17 @@ import {
   type ShieldInstance,
 } from './DamageTypes';
 
+export interface ShieldAbsorbBreakdown {
+  element: ShieldInstance['element'];
+  amount: number;
+  sourceId: string;
+}
+
 export interface ShieldAbsorbResult {
   absorbed: number;
   unabsorbed: number;
   brokenShields: ShieldInstance[];
+  breakdown: ShieldAbsorbBreakdown[];
 }
 
 /**
@@ -113,7 +120,7 @@ export class ShieldSystem {
 
     const safeDamage = Number.isFinite(damageAmount) ? Math.max(0, Math.round(damageAmount)) : 0;
     if (safeDamage <= 0 || this.shields.length === 0) {
-      return { absorbed: 0, unabsorbed: safeDamage, brokenShields: [] };
+      return { absorbed: 0, unabsorbed: safeDamage, brokenShields: [], breakdown: [] };
     }
 
     this.sortDeterministic();
@@ -121,6 +128,7 @@ export class ShieldSystem {
     let remainingDamage = safeDamage;
     let totalAbsorbed = 0;
     const brokenShields: ShieldInstance[] = [];
+    const breakdown: ShieldAbsorbBreakdown[] = [];
 
     for (let i = 0; i < this.shields.length && remainingDamage > 0; i++) {
       const s = this.shields[i];
@@ -129,6 +137,9 @@ export class ShieldSystem {
       s.remaining = Math.max(0, s.remaining - taken);
       remainingDamage -= taken;
       totalAbsorbed += taken;
+      if (taken > 0) {
+        breakdown.push({ element: s.element, amount: taken, sourceId: s.sourceId });
+      }
       if (s.remaining <= 0) {
         brokenShields.push({ ...s });
       }
@@ -142,6 +153,7 @@ export class ShieldSystem {
       absorbed: totalAbsorbed,
       unabsorbed: remainingDamage,
       brokenShields,
+      breakdown,
     };
   }
 

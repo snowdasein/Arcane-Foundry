@@ -168,7 +168,11 @@ export class BossEncounterManager {
     onDefeated: (b: NonNullable<ReturnType<BossRegistry['getActive']>>) => {
       this.clearEffectsOnly();
       this.stage = 'victory';
-      const reward = this.rewards.registerDefeat(b.config, this.encounterRunId);
+      const reward = this.rewards.registerDefeat(
+        b.config,
+        this.encounterRunId,
+        b.getDefeatAttribution(),
+      );
       this.emit({ type: 'boss_defeated', bossId: b.config.id, label: b.config.name });
       if (reward) {
         this.emit({ type: 'reward_granted', bossId: b.config.id, reward });

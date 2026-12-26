@@ -51,10 +51,14 @@ export class ProgressionManager {
 
   private readonly storage: ProgressionStorageAdapter | null;
   private readonly autoPersist: boolean;
+  private readonly persistDebounceMs: number;
   private readonly sessionRunNonce: string;
 
   private cachedDerivedStats: DerivedPlayerStats | null = null;
   private statsDirty = true;
+  private persistenceDirty = false;
+  private persistTimer: ReturnType<typeof setTimeout> | null = null;
+  private storageBlockedByFutureVersion = false;
   private respecCount = 0;
   private recentRewards: RewardBannerItem[] = [];
   private nextBannerId = 1;
@@ -72,6 +76,7 @@ export class ProgressionManager {
   constructor(options?: {
     storage?: ProgressionStorageAdapter | null;
     autoPersist?: boolean;
+    persistDebounceMs?: number;
     curve?: BalanceCurveConfig;
     sessionNonce?: string;
   }) {
@@ -80,6 +85,10 @@ export class ProgressionManager {
     this.levels = new LevelSystem(curve);
     this.storage = options?.storage === undefined ? new LocalProgressionStorage() : options.storage;
     this.autoPersist = options?.autoPersist ?? true;
+    this.persistDebounceMs =
+      typeof options?.persistDebounceMs === 'number' && Number.isFinite(options.persistDebounceMs)
+        ? Math.max(0, options.persistDebounceMs)
+        : 0;
     this.sessionRunNonce =
       options?.sessionNonce ?? `s${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 
@@ -94,6 +103,14 @@ export class ProgressionManager {
 
   getLoadWarnings(): readonly string[] {
     return this.lastWarnings;
+  }
+
+  isPersistenceBlockedByFutureVersion(): boolean {
+    return this.storageBlockedByFutureVersion;
+  }
+
+  hasPendingPersistence(): boolean {
+    return this.persistenceDirty;
   }
 
   getSessionNonce(): string {
@@ -146,166 +163,212 @@ export class ProgressionManager {
   }
 
   grantReward(payload: RewardSourcePayload): RewardGrantResult {
-    if (!this.rewards.claim(payload.rewardId)) {
-      return {
-        granted: false,
-        duplicate: true,
-        rewardId: payload.rewardId,
-        label: payload.label,
-        xpGranted: 0,
-        bonusXpGranted: 0,
-        levelsGained: 0,
-        skillPointsGranted: 0,
-        attributePointsGranted: 0,
-        unlockTokensGranted: 0,
-        newUnlocks: [],
-        firstDefeatBonusApplied: false,
-      };
-    }
-
-    let firstDefeatBonusApplied = false;
-    let bonusXp = 0;
-    let skillPts = Math.max(0, Math.floor(payload.skillPoints ?? 0));
-    let tokens = Math.max(0, Math.floor(payload.unlockTokens ?? 0));
-
-    if (payload.bossId) {
-      this.stats.bossesDefeated += 1;
-      if (this.rewards.markBossDefeated(payload.bossId)) {
-        firstDefeatBonusApplied = true;
-        bonusXp += Math.max(0, Math.floor(payload.firstDefeatBonusXp ?? 0));
-        skillPts += Math.max(0, Math.floor(payload.firstDefeatSkillPoints ?? 0));
-        tokens += Math.max(0, Math.floor(payload.firstDefeatUnlockTokens ?? 0));
-      }
-    } else if (payload.encounterId) {
-      this.stats.encountersCompleted += 1;
-      if (this.rewards.markEncounterCleared(payload.encounterId)) {
-        firstDefeatBonusApplied = true;
-        bonusXp += Math.max(0, Math.floor(payload.firstDefeatBonusXp ?? 0));
-        skillPts += Math.max(0, Math.floor(payload.firstDefeatSkillPoints ?? 0));
-        tokens += Math.max(0, Math.floor(payload.firstDefeatUnlockTokens ?? 0));
-      }
-    } else if (payload.sourceType === 'enemy' || payload.sourceType === 'elite') {
-      this.stats.enemiesDefeated += 1;
-    }
-
-    const baseXp = this.experience.addXp(payload.xp);
-    const addedBonusXp = bonusXp > 0 ? this.experience.addXp(bonusXp) : 0;
-    const totalXpGain = baseXp + addedBonusXp;
-
-    if (totalXpGain > 0) {
-      this.events.emit({
-        type: 'xp_gained',
-        amount: totalXpGain,
-        totalXp: this.experience.getTotalXpEarned(),
-        sourceLabel: payload.label,
-      });
-    }
-
-    const levelSteps = this.levels.processPendingLevelUps(this.experience);
-    let attrPtsFromLevels = 0;
-    let skillPtsFromLevels = 0;
-    for (let i = 0; i < levelSteps.length; i++) {
-      const step = levelSteps[i];
-      this.attributes.addPoints(step.attributePointsGained);
-      this.skills.addPoints(step.skillPointsGained);
-      attrPtsFromLevels += step.attributePointsGained;
-      skillPtsFromLevels += step.skillPointsGained;
-      this.events.emit({
-        type: 'level_up',
-        previousLevel: step.previousLevel,
-        newLevel: step.newLevel,
-        attributePointsGained: step.attributePointsGained,
-        skillPointsGained: step.skillPointsGained,
-      });
-      this.pushBanner(
-        `Level ${step.newLevel}`,
-        `+${step.attributePointsGained} Attr · +${step.skillPointsGained} Skill`,
-        'level',
-      );
-    }
-
-    if (skillPts > 0) this.skills.addPoints(skillPts);
-    if (tokens > 0) this.unlocks.addTokens(tokens);
-
-    if (payload.element && payload.masteryXp && payload.masteryXp > 0) {
-      const source =
-        payload.sourceType === 'boss'
-          ? 'boss_defeat'
-          : payload.sourceType === 'encounter'
-            ? 'encounter_complete'
-            : 'enemy_defeat';
-      const mRes = this.elementMastery.recordMeaningfulUse(payload.element, source, 1, payload.masteryXp);
-      if (mRes.levelsGained.length > 0) {
-        this.markDirty();
-        for (let i = 0; i < mRes.levelsGained.length; i++) {
-          this.events.emit({
-            type: 'elemental_mastery_up',
-            element: payload.element,
-            newLevel: mRes.levelsGained[i],
-          });
-          this.pushBanner(
-            `${payload.element[0].toUpperCase()}${payload.element.slice(1)} Mastery ${mRes.levelsGained[i]}`,
-            'Element perk upgraded',
-            'mastery',
-          );
-        }
-      }
-    }
-
-    const newUnlocks: string[] = [];
-    if (payload.unlockIds) {
-      for (let i = 0; i < payload.unlockIds.length; i++) {
-        const direct = this.unlocks.grantDirect(payload.unlockIds[i]);
-        if (direct) {
-          newUnlocks.push(direct.id);
-          this.events.emit({
-            type: 'unlock_granted',
-            unlockId: direct.id,
-            name: direct.name,
-            category: direct.category,
-          });
-          this.pushBanner('Unlocked', direct.name, 'unlock');
-        }
-      }
-    }
-    const passiveUnlocks = this.evaluateUnlocks();
-    for (let i = 0; i < passiveUnlocks.length; i++) {
-      if (!newUnlocks.includes(passiveUnlocks[i])) {
-        newUnlocks.push(passiveUnlocks[i]);
-      }
-    }
-
-    if (payload.sourceType === 'boss') {
-      this.pushBanner(
-        payload.label,
-        `+${totalXpGain} XP${firstDefeatBonusApplied ? ' (First Victory Bonus)' : ''}`,
-        'boss',
-      );
-    } else if (totalXpGain > 0 && levelSteps.length === 0) {
-      this.pushBanner(payload.label, `+${totalXpGain} XP`, 'xp');
-    }
-
-    const result: RewardGrantResult = {
-      granted: true,
+    const emptyReject: RewardGrantResult = {
+      granted: false,
       duplicate: false,
-      rewardId: payload.rewardId,
-      label: payload.label,
-      xpGranted: baseXp,
-      bonusXpGranted: addedBonusXp,
-      levelsGained: levelSteps.length,
-      skillPointsGranted: skillPts + skillPtsFromLevels,
-      attributePointsGranted: attrPtsFromLevels,
-      unlockTokensGranted: tokens,
-      newUnlocks,
-      firstDefeatBonusApplied,
+      rewardId: typeof payload?.rewardId === 'string' ? payload.rewardId : '',
+      label: typeof payload?.label === 'string' ? payload.label : '',
+      xpGranted: 0,
+      bonusXpGranted: 0,
+      levelsGained: 0,
+      skillPointsGranted: 0,
+      attributePointsGranted: 0,
+      unlockTokensGranted: 0,
+      newUnlocks: [],
+      firstDefeatBonusApplied: false,
     };
 
-    this.events.emit({ type: 'reward_claimed', result });
-    this.persistIfEnabled();
-    return result;
+    if (!payload || typeof payload.rewardId !== 'string' || !payload.rewardId.trim()) {
+      return emptyReject;
+    }
+    if (
+      !Number.isFinite(payload.xp) ||
+      payload.xp < 0 ||
+      (payload.masteryXp !== undefined && (!Number.isFinite(payload.masteryXp) || payload.masteryXp < 0)) ||
+      (payload.skillPoints !== undefined && (!Number.isFinite(payload.skillPoints) || payload.skillPoints < 0)) ||
+      (payload.unlockTokens !== undefined && (!Number.isFinite(payload.unlockTokens) || payload.unlockTokens < 0)) ||
+      (payload.firstDefeatBonusXp !== undefined && (!Number.isFinite(payload.firstDefeatBonusXp) || payload.firstDefeatBonusXp < 0)) ||
+      (payload.firstDefeatSkillPoints !== undefined && (!Number.isFinite(payload.firstDefeatSkillPoints) || payload.firstDefeatSkillPoints < 0)) ||
+      (payload.firstDefeatUnlockTokens !== undefined && (!Number.isFinite(payload.firstDefeatUnlockTokens) || payload.firstDefeatUnlockTokens < 0))
+    ) {
+      return emptyReject;
+    }
+
+    if (this.rewards.hasClaimed(payload.rewardId)) {
+      return { ...emptyReject, duplicate: true };
+    }
+
+    // Snapshot full progression state so any thrown error rolls back atomically without burning rewardId
+    const prevSave = this.toSaveData();
+    const prevRewards = this.rewards.snapshot();
+    const prevBanners = this.recentRewards;
+
+    try {
+      this.rewards.claim(payload.rewardId);
+
+      let firstDefeatBonusApplied = false;
+      let bonusXp = 0;
+      let skillPts = Math.max(0, Math.floor(payload.skillPoints ?? 0));
+      let tokens = Math.max(0, Math.floor(payload.unlockTokens ?? 0));
+
+      const bonusKey =
+        typeof payload.firstDefeatBonusKey === 'string' && payload.firstDefeatBonusKey.trim()
+          ? payload.firstDefeatBonusKey.trim()
+          : undefined;
+      const bonusKeyAlreadyClaimed = bonusKey ? this.rewards.hasClaimedFirstBonus(bonusKey) : false;
+
+      if (payload.bossId) {
+        this.stats.bossesDefeated += 1;
+        const bossFirst = this.rewards.markBossDefeated(payload.bossId);
+        if (bossFirst && !bonusKeyAlreadyClaimed) {
+          firstDefeatBonusApplied = true;
+        }
+      } else if (payload.encounterId) {
+        this.stats.encountersCompleted += 1;
+        const encFirst = this.rewards.markEncounterCleared(payload.encounterId);
+        if (encFirst && !bonusKeyAlreadyClaimed) {
+          firstDefeatBonusApplied = true;
+        }
+      } else {
+        if (bonusKey && !bonusKeyAlreadyClaimed) {
+          firstDefeatBonusApplied = true;
+        }
+        if (payload.sourceType === 'enemy' || payload.sourceType === 'elite') {
+          this.stats.enemiesDefeated += 1;
+        }
+      }
+
+      if (firstDefeatBonusApplied) {
+        if (bonusKey) this.rewards.claimFirstBonus(bonusKey);
+        bonusXp += Math.max(0, Math.floor(payload.firstDefeatBonusXp ?? 0));
+        skillPts += Math.max(0, Math.floor(payload.firstDefeatSkillPoints ?? 0));
+        tokens += Math.max(0, Math.floor(payload.firstDefeatUnlockTokens ?? 0));
+      }
+
+      const baseXp = this.experience.addXp(payload.xp);
+      const addedBonusXp = bonusXp > 0 ? this.experience.addXp(bonusXp) : 0;
+      const totalXpGain = baseXp + addedBonusXp;
+
+      if (totalXpGain > 0) {
+        this.events.emit({
+          type: 'xp_gained',
+          amount: totalXpGain,
+          totalXp: this.experience.getTotalXpEarned(),
+          sourceLabel: payload.label,
+        });
+      }
+
+      const levelSteps = this.levels.processPendingLevelUps(this.experience);
+      let attrPtsFromLevels = 0;
+      let skillPtsFromLevels = 0;
+      for (let i = 0; i < levelSteps.length; i++) {
+        const step = levelSteps[i];
+        this.attributes.addPoints(step.attributePointsGained);
+        this.skills.addPoints(step.skillPointsGained);
+        attrPtsFromLevels += step.attributePointsGained;
+        skillPtsFromLevels += step.skillPointsGained;
+        this.events.emit({
+          type: 'level_up',
+          previousLevel: step.previousLevel,
+          newLevel: step.newLevel,
+          attributePointsGained: step.attributePointsGained,
+          skillPointsGained: step.skillPointsGained,
+        });
+        this.pushBanner(
+          `Level ${step.newLevel}`,
+          `+${step.attributePointsGained} Attr · +${step.skillPointsGained} Skill`,
+          'level',
+        );
+      }
+
+      if (skillPts > 0) this.skills.addPoints(skillPts);
+      if (tokens > 0) this.unlocks.addTokens(tokens);
+
+      if (payload.element && payload.masteryXp && payload.masteryXp > 0) {
+        const source =
+          payload.sourceType === 'boss'
+            ? 'boss_defeat'
+            : payload.sourceType === 'encounter'
+              ? 'encounter_complete'
+              : 'enemy_defeat';
+        const mRes = this.elementMastery.recordMeaningfulUse(payload.element, source, 1, payload.masteryXp);
+        if (mRes.levelsGained.length > 0) {
+          this.markDirty();
+          for (let i = 0; i < mRes.levelsGained.length; i++) {
+            this.events.emit({
+              type: 'elemental_mastery_up',
+              element: payload.element,
+              newLevel: mRes.levelsGained[i],
+            });
+            this.pushBanner(
+              `${payload.element[0].toUpperCase()}${payload.element.slice(1)} Mastery ${mRes.levelsGained[i]}`,
+              'Element perk upgraded',
+              'mastery',
+            );
+          }
+        }
+      }
+
+      const newUnlocks: string[] = [];
+      if (payload.unlockIds) {
+        for (let i = 0; i < payload.unlockIds.length; i++) {
+          const direct = this.unlocks.grantDirect(payload.unlockIds[i]);
+          if (direct) {
+            newUnlocks.push(direct.id);
+            this.events.emit({
+              type: 'unlock_granted',
+              unlockId: direct.id,
+              name: direct.name,
+              category: direct.category,
+            });
+            this.pushBanner('Unlocked', direct.name, 'unlock');
+          }
+        }
+      }
+      const passiveUnlocks = this.evaluateUnlocks();
+      for (let i = 0; i < passiveUnlocks.length; i++) {
+        if (!newUnlocks.includes(passiveUnlocks[i])) {
+          newUnlocks.push(passiveUnlocks[i]);
+        }
+      }
+
+      if (payload.sourceType === 'boss') {
+        this.pushBanner(
+          payload.label,
+          `+${totalXpGain} XP${firstDefeatBonusApplied ? ' (First Victory Bonus)' : ''}`,
+          'boss',
+        );
+      } else if (totalXpGain > 0 && levelSteps.length === 0) {
+        this.pushBanner(payload.label, `+${totalXpGain} XP`, 'xp');
+      }
+
+      const result: RewardGrantResult = {
+        granted: true,
+        duplicate: false,
+        rewardId: payload.rewardId,
+        label: payload.label,
+        xpGranted: baseXp,
+        bonusXpGranted: addedBonusXp,
+        levelsGained: levelSteps.length,
+        skillPointsGranted: skillPts + skillPtsFromLevels,
+        attributePointsGranted: attrPtsFromLevels,
+        unlockTokensGranted: tokens,
+        newUnlocks,
+        firstDefeatBonusApplied,
+      };
+
+      this.events.emit({ type: 'reward_claimed', result });
+      this.persistIfEnabled();
+      return result;
+    } catch (err) {
+      this.hydrateFromSave(prevSave);
+      this.rewards.restore(prevRewards);
+      this.recentRewards = prevBanners;
+      throw err;
+    }
   }
 
-  processEnemyDefeat(event: EnemyRewardEvent, activeElement: ElementId): RewardGrantResult {
+  processEnemyDefeat(event: EnemyRewardEvent, activeElement?: ElementId): RewardGrantResult {
     return this.grantReward(this.processor.fromEnemyDefeat(event, this.sessionRunNonce, activeElement));
   }
 
@@ -313,7 +376,7 @@ export class ProgressionManager {
     encounterId: string,
     encounterName: string,
     runCounter: number,
-    activeElement: ElementId,
+    activeElement?: ElementId,
   ): RewardGrantResult {
     return this.grantReward(
       this.processor.fromEncounterComplete(
@@ -402,14 +465,17 @@ export class ProgressionManager {
 
   recordSpellCast(spell: SpellDefinition): void {
     this.spellMastery.recordCast(spell);
+    this.schedulePersist();
   }
 
   recordSpellHit(spell: SpellDefinition, damageAmount: number): void {
     if (!Number.isFinite(damageAmount) || damageAmount <= 0) return;
     this.stats.totalDamageDealt += Math.round(damageAmount);
 
+    let leveledUp = false;
     const elRes = this.elementMastery.recordMeaningfulUse(spell.element, 'spell_hit', damageAmount);
     if (elRes.levelsGained.length > 0) {
+      leveledUp = true;
       this.markDirty();
       this.evaluateUnlocks();
       for (let i = 0; i < elRes.levelsGained.length; i++) {
@@ -422,6 +488,7 @@ export class ProgressionManager {
     }
 
     const spRes = this.spellMastery.recordHit(spell, damageAmount);
+    if (spRes.levelsGained.length > 0) leveledUp = true;
     for (let i = 0; i < spRes.levelsGained.length; i++) {
       this.events.emit({
         type: 'spell_mastery_up',
@@ -430,15 +497,18 @@ export class ProgressionManager {
         newLevel: spRes.levelsGained[i],
       });
     }
-    this.persistIfEnabled();
+    if (leveledUp) this.persistIfEnabled();
+    else this.schedulePersist();
   }
 
   recordEffectiveHeal(spell: SpellDefinition, amount: number): void {
     if (!Number.isFinite(amount) || amount <= 0) return;
     this.stats.totalHealingDone += Math.round(amount);
 
+    let leveledUp = false;
     const elRes = this.elementMastery.recordMeaningfulUse(spell.element, 'effective_heal', amount);
     if (elRes.levelsGained.length > 0) {
+      leveledUp = true;
       this.markDirty();
       this.evaluateUnlocks();
       for (let i = 0; i < elRes.levelsGained.length; i++) {
@@ -451,6 +521,7 @@ export class ProgressionManager {
     }
 
     const spRes = this.spellMastery.recordHealing(spell, amount);
+    if (spRes.levelsGained.length > 0) leveledUp = true;
     for (let i = 0; i < spRes.levelsGained.length; i++) {
       this.events.emit({
         type: 'spell_mastery_up',
@@ -459,7 +530,8 @@ export class ProgressionManager {
         newLevel: spRes.levelsGained[i],
       });
     }
-    this.persistIfEnabled();
+    if (leveledUp) this.persistIfEnabled();
+    else this.schedulePersist();
   }
 
   recordShieldAbsorb(element: ElementId, amount: number): void {
@@ -476,19 +548,35 @@ export class ProgressionManager {
           newLevel: elRes.levelsGained[i],
         });
       }
+      this.persistIfEnabled();
+    } else {
+      this.schedulePersist();
     }
-    this.persistIfEnabled();
   }
 
   recordShieldGrant(spell: SpellDefinition, amount: number): void {
     if (!Number.isFinite(amount) || amount <= 0) return;
-    this.spellMastery.recordShield(spell, amount);
-    this.persistIfEnabled();
+    const spRes = this.spellMastery.recordShield(spell, amount);
+    if (spRes.levelsGained.length > 0) {
+      for (let i = 0; i < spRes.levelsGained.length; i++) {
+        this.events.emit({
+          type: 'spell_mastery_up',
+          spellId: spell.id,
+          spellName: spell.name,
+          newLevel: spRes.levelsGained[i],
+        });
+      }
+      this.persistIfEnabled();
+    } else {
+      this.schedulePersist();
+    }
   }
 
   recordStatusApplied(spell: SpellDefinition | undefined, element: ElementId): void {
+    let leveledUp = false;
     const elRes = this.elementMastery.recordMeaningfulUse(element, 'status_applied', 1);
     if (elRes.levelsGained.length > 0) {
+      leveledUp = true;
       this.markDirty();
       this.evaluateUnlocks();
       for (let i = 0; i < elRes.levelsGained.length; i++) {
@@ -501,6 +589,7 @@ export class ProgressionManager {
     }
     if (spell) {
       const spRes = this.spellMastery.recordStatusApplied(spell);
+      if (spRes.levelsGained.length > 0) leveledUp = true;
       for (let i = 0; i < spRes.levelsGained.length; i++) {
         this.events.emit({
           type: 'spell_mastery_up',
@@ -510,11 +599,15 @@ export class ProgressionManager {
         });
       }
     }
-    this.persistIfEnabled();
+    if (leveledUp) this.persistIfEnabled();
+    else this.schedulePersist();
   }
 
-  evolveSpell(baseSpell: SpellDefinition): { ok: boolean; evolvedSpell?: SpellDefinition; tier?: number; errors: string[] } {
-    const res = this.spellMastery.evolveSpell(baseSpell);
+  evolveSpell(
+    baseSpell: SpellDefinition,
+    existingIds?: Iterable<string>,
+  ): { ok: boolean; evolvedSpell?: SpellDefinition; tier?: number; errors: string[] } {
+    const res = this.spellMastery.evolveSpell(baseSpell, existingIds);
     if (!res.ok || !res.evolvedSpell || !res.tier) return res;
     this.events.emit({
       type: 'spell_evolved',
@@ -546,6 +639,7 @@ export class ProgressionManager {
       claimedRewardIds: this.rewards.getClaimedIds(),
       firstDefeatBossIds: this.rewards.getFirstDefeatBossIds(),
       clearedEncounterIds: this.rewards.getClearedEncounterIds(),
+      claimedFirstBonusKeys: this.rewards.getClaimedFirstBonusKeys(),
       stats: { ...this.stats },
     };
   }
@@ -558,9 +652,15 @@ export class ProgressionManager {
     this.elementMastery.hydrate(data.elementMastery);
     this.spellMastery.hydrate(data.spellMastery);
     this.unlocks.hydrate(data.unlockedIds, data.unlockTokens);
-    this.rewards.hydrate(data.claimedRewardIds, data.firstDefeatBossIds, data.clearedEncounterIds);
+    this.rewards.hydrate(
+      data.claimedRewardIds,
+      data.firstDefeatBossIds,
+      data.clearedEncounterIds,
+      data.claimedFirstBonusKeys,
+    );
     this.respecCount = Math.max(0, Math.floor(data.respecCount || 0));
     this.stats = { ...data.stats };
+    this.storageBlockedByFutureVersion = false;
     this.markDirty();
   }
 
@@ -568,6 +668,11 @@ export class ProgressionManager {
     if (!this.storage) return;
     const loaded = this.storage.load();
     this.lastWarnings = loaded.warnings;
+    if (loaded.incompatibleVersion) {
+      this.storageBlockedByFutureVersion = true;
+      return;
+    }
+    this.storageBlockedByFutureVersion = false;
     if (loaded.data) {
       this.hydrateFromSave(loaded.data);
       this.events.emit({ type: 'state_loaded', level: this.levels.getLevel(), migrated: loaded.migrated });
@@ -576,16 +681,55 @@ export class ProgressionManager {
 
   saveNow(): boolean {
     if (!this.storage) return false;
-    return this.storage.save(this.toSaveData());
+    this.cancelPersistTimer();
+    const ok = this.storage.save(this.toSaveData());
+    this.persistenceDirty = !ok;
+    return ok;
   }
 
-  private persistIfEnabled(): void {
-    if (this.autoPersist && this.storage) {
-      this.storage.save(this.toSaveData());
+  flushPendingPersistence(): boolean {
+    this.cancelPersistTimer();
+    if (!this.autoPersist || !this.storage || !this.persistenceDirty || this.storageBlockedByFutureVersion) {
+      return false;
+    }
+    const ok = this.storage.save(this.toSaveData());
+    this.persistenceDirty = !ok;
+    return ok;
+  }
+
+  private cancelPersistTimer(): void {
+    if (this.persistTimer !== null) {
+      clearTimeout(this.persistTimer);
+      this.persistTimer = null;
     }
   }
 
+  private schedulePersist(): void {
+    if (!this.autoPersist || !this.storage || this.storageBlockedByFutureVersion) return;
+    this.persistenceDirty = true;
+    if (this.persistDebounceMs <= 0) {
+      this.persistIfEnabled();
+      return;
+    }
+    if (this.persistTimer === null) {
+      this.persistTimer = setTimeout(() => {
+        this.persistTimer = null;
+        this.flushPendingPersistence();
+      }, this.persistDebounceMs);
+    }
+  }
+
+  private persistIfEnabled(): void {
+    if (!this.autoPersist || !this.storage || this.storageBlockedByFutureVersion) return;
+    this.cancelPersistTimer();
+    const ok = this.storage.save(this.toSaveData());
+    this.persistenceDirty = !ok;
+  }
+
   resetProgression(): void {
+    this.cancelPersistTimer();
+    this.persistenceDirty = false;
+    this.storageBlockedByFutureVersion = false;
     this.experience.reset();
     this.levels.reset();
     this.attributes.reset();
